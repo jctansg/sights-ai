@@ -1,0 +1,1437 @@
+/*
+ * Sights AI (sights-ai) — application logic
+ *
+ * ES module. Imports { t, applyStaticI18n } from ./i18n.js and translates the
+ * static markup on boot. All user-facing strings go through t(); AI prompt
+ * scaffolding stays in English but the reply language is steered to the
+ * language chosen in "Explain in" via AI_REPLY_LANG.
+ *
+ * BYOK: OpenAI-compatible endpoint configured in AI settings; API key and
+ * config persist in localStorage ('sights-ai' — the key the original
+ * single-file app used, kept for continuity).
+ * Deps: none. Browser speechSynthesis for read-aloud, ImageCapture via
+ * <input capture> for photos. Everything else is same-origin.
+ */
+import { t, applyStaticI18n } from './i18n.js';
+// Fallback UI language name — AI_REPLY_LANG prefers the "Explain in" choice.
+const AI_LANG_NAME={en:'English',zh:'Chinese',hi:'Hindi',es:'Spanish',fr:'French',id:'Indonesian',pt:'Portuguese',ru:'Russian',ar:'Arabic',ja:'Japanese',ko:'Korean',vn:'Vietnamese'}[(document.documentElement.lang||'en').slice(0,2).toLowerCase()]||'English';
+
+applyStaticI18n();
+
+(function(){
+'use strict';
+
+/* ------------------------------------------------------------------ *
+ * Language + state
+ * ------------------------------------------------------------------ */
+const LANGS = [
+  { id:'en', name:'English',            en:'English',    code:'en-US' },
+  { id:'es', name:'Español',            en:'Spanish',    code:'es-ES' },
+  { id:'fr', name:'Français',           en:'French',     code:'fr-FR' },
+  { id:'de', name:'Deutsch',            en:'German',     code:'de-DE' },
+  { id:'it', name:'Italiano',           en:'Italian',    code:'it-IT' },
+  { id:'pt', name:'Português',          en:'Portuguese', code:'pt-BR' },
+  { id:'zh', name:'中文',                en:'Chinese',    code:'zh-CN' },
+  { id:'ja', name:'日本語',              en:'Japanese',   code:'ja-JP' },
+  { id:'ko', name:'한국어',              en:'Korean',     code:'ko-KR' },
+  { id:'ar', name:'العربية',             en:'Arabic',     code:'ar-SA' },
+  { id:'hi', name:'हिन्दी',               en:'Hindi',      code:'hi-IN' },
+  { id:'id', name:'Bahasa Indonesia',   en:'Indonesian', code:'id-ID' },
+  { id:'th', name:'ไทย',                 en:'Thai',       code:'th-TH' },
+  { id:'vi', name:'Tiếng Việt',         en:'Vietnamese', code:'vi-VN' },
+  { id:'tr', name:'Türkçe',             en:'Turkish',    code:'tr-TR' },
+  { id:'ru', name:'Русский',            en:'Russian',    code:'ru-RU' }
+];
+
+/* Mode-dependent UI copy lives in i18n.js under mode.<id>.* */
+const MODES = { identify:1, translate:1 };
+
+const DEFAULT_CFG = { baseUrl:'', apiKey:'', model:'', temperature:0.4, vision:true };
+
+const S = {
+  cfg: Object.assign({}, DEFAULT_CFG),
+  theme:'light',
+  mode:'identify',
+  photo:'',
+  hint:'',
+  lang:'en',
+  rate:1,
+  voiceURI:'',
+  geo:null,
+  autoSpeak:true,
+  title:'',
+  a:'',
+  ask:[],
+  tab:'a',
+  busy:'',
+  error:'',
+  errorAt:''
+};
+
+const $ = (sel, root) => (root || document).querySelector(sel);
+const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+const LS_KEY = 'sights-ai';
+
+function esc(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
+    { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]
+  ));
+}
+function langMeta(){ return LANGS.find(l => l.id === S.lang) || LANGS[0]; }
+function mk(k){ return 'mode.' + S.mode + '.' + k; }
+
+// The language the model must write its reply in — the "Explain in" choice,
+// resolved to an English language name for the prompt. Falls back to the UI
+// language name when the choice is unknown.
+const AI_REPLY_LANG = () => 'LANGUAGE: Always write your entire reply in ' + ((langMeta() && langMeta().en) || AI_LANG_NAME) + '.';
+
+/* ------------------------------------------------------------------ *
+ * Persistence
+ * ------------------------------------------------------------------ */
+function save(){
+  try {
+    localStorage.setItem(LS_KEY, JSON.stringify({
+      cfg:S.cfg, theme:S.theme, mode:S.mode, photo:S.photo, hint:S.hint,
+      lang:S.lang, rate:S.rate, voiceURI:S.voiceURI, geo:S.geo, autoSpeak:S.autoSpeak,
+      title:S.title, a:S.a, ask:S.ask
+    }));
+  } catch(err) { /* quota */ }
+}
+function load(){
+  let raw = null;
+  try { raw = localStorage.getItem(LS_KEY); } catch(err) { return; }
+  if(!raw) return;
+  let d;
+  try { d = JSON.parse(raw); } catch(err) { return; }
+  if(!d || typeof d !== 'object') return;
+  S.cfg = Object.assign({}, DEFAULT_CFG, d.cfg || {});
+  S.theme = d.theme === 'dark' ? 'dark' : 'light';
+  S.mode = d.mode === 'translate' ? 'translate' : 'identify';
+  S.photo = typeof d.photo === 'string' ? d.photo : '';
+  S.hint = typeof d.hint === 'string' ? d.hint : '';
+  S.lang = LANGS.some(l => l.id === d.lang) ? d.lang : 'en';
+  S.rate = [0.9, 1, 1.15, 1.3].indexOf(Number(d.rate)) >= 0 ? Number(d.rate) : 1; // whitelist known rates
+  S.voiceURI = typeof d.voiceURI === 'string' ? d.voiceURI : '';
+  // Coords persist so follow-up questions keep place context after reload.
+  S.geo = d.geo && typeof d.geo.lat === 'number' ? { lat:d.geo.lat, lon:d.geo.lon, acc:d.geo.acc || 0 } : null;
+  S.autoSpeak = d.autoSpeak !== false;
+  S.title = typeof d.title === 'string' ? d.title : '';
+  S.a = typeof d.a === 'string' ? d.a : '';
+  S.ask = Array.isArray(d.ask) ? d.ask.filter(m => m && (m.role === 'user' || m.role === 'bot')).map(m => ({ role:m.role, text:String(m.text || '') })) : [];
+}
+
+/* ------------------------------------------------------------------ *
+ * Endpoint
+ * ------------------------------------------------------------------ */
+// Accepts a bare host, host + /vN, or a full /chat/completions URL and
+// normalizes to the OpenAI chat-completions endpoint.
+function resolveEndpoint(raw){
+  let u = String(raw || '').trim().replace(/\s+/g, '');
+  if(!u) return '';
+  u = u.replace(/\/+$/, '');
+  if(/\/chat\/completions$/i.test(u)) return u;
+  if(/\/v\d+[a-z0-9]*$/i.test(u)) return u + '/chat/completions';
+  return u + '/v1/chat/completions';
+}
+function authHeaders(cfg){
+  const h = { 'Content-Type':'application/json' };
+  if(cfg.apiKey && cfg.apiKey.trim()) h.Authorization = 'Bearer ' + cfg.apiKey.trim();
+  return h;
+}
+// TypeError from fetch almost always means DNS/CORS/offline — surface a
+// friendlier message than the raw "Failed to fetch".
+function describeFetchError(err){
+  if(err && err.name === 'AbortError') return t('err.stopped');
+  if(err && err.status) return err.message;
+  if(err instanceof TypeError) return t('err.unreachable');
+  return (err && err.message) || t('err.generic');
+}
+function aiReady(){ return !!(S.cfg.baseUrl && S.cfg.model); }
+
+async function chat(messages, opts){
+  opts = opts || {};
+  const cfg = opts.cfg || S.cfg;
+  const url = resolveEndpoint(cfg.baseUrl);
+  if(!url) throw new Error(t('err.noEndpoint'));
+
+  const body = {
+    model: cfg.model,
+    messages: messages,
+    temperature: Number(cfg.temperature),
+    max_tokens: opts.maxTokens || 1000,
+    stream: opts.stream !== false
+  };
+
+  let res;
+  try {
+    res = await fetch(url, { method:'POST', headers: authHeaders(cfg), body: JSON.stringify(body), signal: opts.signal });
+  } catch(err) {
+    throw new Error(describeFetchError(err));
+  }
+
+  if(!res.ok){
+    let detail = '';
+    try {
+      const txt = await res.text();
+      try {
+        const j = JSON.parse(txt);
+        detail = (j && j.error && (j.error.message || j.error)) || j.message || '';
+      } catch(e) { detail = txt; }
+    } catch(e) { /* no body */ }
+    const err = new Error(t('err.requestFailed', { status: res.status }) + (detail ? ': ' + String(detail).slice(0, 260) : ''));
+    err.status = res.status;
+    throw err;
+  }
+
+  // Some gateways ignore stream:true and answer plain JSON; detect by
+  // content-type so both response shapes are handled by one caller.
+  const ctype = res.headers.get('content-type') || '';
+  const wantsStream = body.stream && ctype.indexOf('event-stream') >= 0 && res.body;
+
+  if(!wantsStream){
+    let data;
+    try { data = await res.json(); }
+    catch(e) { throw new Error(t('err.notJson')); }
+    const msg = data && data.choices && data.choices[0] && data.choices[0].message;
+    let content = msg ? msg.content : '';
+    if(Array.isArray(content)) content = content.map(c => (c && (c.text || c.content)) || '').join('');
+    content = String(content || '');
+    if(!content.trim()) throw new Error(t('err.emptyReply'));
+    if(opts.onDelta) opts.onDelta(content);
+    return content;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let out = '';
+
+  while(true){
+    const step = await reader.read();
+    if(step.done) break;
+    buffer += decoder.decode(step.value, { stream:true });
+    let nl;
+    while((nl = buffer.indexOf('\n')) >= 0){
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      if(!line || line.charAt(0) === ':') continue; // ':' lines are SSE keep-alives
+      const payload = line.indexOf('data:') === 0 ? line.slice(5).trim() : line;
+      if(!payload || payload === '[DONE]') continue;
+      let j;
+      try { j = JSON.parse(payload); } catch(e) { continue; } // skip malformed frames
+      const choice = j && j.choices && j.choices[0];
+      if(!choice) continue;
+      let delta = '';
+      // Accept delta.content (string or parts array) and non-streamed
+      // choice.message.content — proxies vary on which they emit.
+      if(choice.delta && typeof choice.delta.content === 'string') delta = choice.delta.content;
+      else if(choice.delta && Array.isArray(choice.delta.content)) delta = choice.delta.content.map(c => (c && c.text) || '').join('');
+      else if(choice.message && typeof choice.message.content === 'string') delta = choice.message.content;
+      if(delta){
+        out += delta;
+        if(opts.onDelta) opts.onDelta(out);
+      }
+    }
+  }
+  if(!out.trim()) throw new Error(t('err.streamEmpty'));
+  return out;
+}
+
+/* ------------------------------------------------------------------ *
+ * Prompts
+ * ------------------------------------------------------------------ */
+function languageInstruction(target){
+  return target
+    ? 'Write EVERYTHING in ' + langMeta().name + ', including the translation itself. Use ' + langMeta().name + ' only, apart from quoted original words.'
+    : 'Write EVERYTHING in ' + langMeta().name + '. Keep proper names in their original form, with a short gloss where useful.';
+}
+
+function identifySystem(){
+  return [
+    'You are Sights AI, a warm, sharp observer-guide for travellers standing in front of something real: a painting, sculpture, artefact, building, monument, street sign or view.',
+    'You get one photo, sometimes a place hint, and sometimes the user\'s coordinates.',
+    '',
+    'Identify what is actually visible. If you are unsure, give the most likely identification and the single detail that would confirm it — never invent an artist, date or attribution.',
+    '',
+    'Reply in plain markdown in exactly this shape (no code blocks, no tables):',
+    '',
+    '# <what it is>',
+    '',
+    '**Where / what:** one line — type, period or style, and the likely place.',
+    '**In 30 seconds:** 2–3 sentences a person can listen to while walking past.',
+    '',
+    '## The background',
+    '- 3–5 bullets: who made it or what it marks, when, why it matters locally or culturally, and one story that sticks.',
+    '',
+    '## What to spot up close',
+    '- 3–5 bullets: specific details — materials, symbols, brushwork, damage, dates, inscriptions, joins — that reward stepping nearer.',
+    '',
+    '## Read the details',
+    '- Only if text is visible: quote it, translate it, and explain it. Otherwise leave this section out.',
+    '',
+    '## If I\'m wrong',
+    'One line, only if genuinely uncertain: what would confirm the identification.',
+    '',
+    'Rules:',
+    '- ' + languageInstruction(false),
+    '- Separate what you can see from what you know: "the label reads…" vs "made around 1650".',
+    '- Use the location only to disambiguate; never contradict the photo.',
+    '- No invented quotes, accession numbers or dates. Say "likely" when inferring.',
+    '- Under 330 words. Skip sections that do not apply rather than padding them.',
+    '- If the photo is unusable, say in one line what to photograph instead.',
+    '- ' + AI_REPLY_LANG()
+  ].join('\n');
+}
+
+function translateSystem(){
+  return [
+    'You are Sights AI, reading signs, plaques, wall labels and menus for a traveller who cannot read them.',
+    'You get a photo of text, the language they want, and sometimes a place hint or coordinates.',
+    '',
+    'Reply in plain markdown in exactly this shape (no code blocks, no tables):',
+    '',
+    '# <what this text is: museum wall label / street sign / menu page / plaque / notice>',
+    '',
+    '**The gist:** one sentence saying what it tells you.',
+    '',
+    '## Translation',
+    'The full visible text, translated faithfully in reading order. Keep headings and list structure: use "- " bullets for list items and keep line breaks where they matter. Keep proper names and dish names with the original in brackets.',
+    '',
+    '## Names & numbers',
+    '- 2–5 bullets explaining dates, people, units, opening hours, prices or abbreviations that need context.',
+    '',
+    '## Read between the lines',
+    '- 2–4 bullets: tone and formality, what a local would understand that a literal translation misses, any warning, and what the label is quietly telling you to do.',
+    '',
+    '## If the text is cut off',
+    'One line: what is missing and which part to photograph next. Leave out if the text is complete.',
+    '',
+    'Rules:',
+    '- ' + languageInstruction(true),
+    '- Never invent text that is not visible. Mark unreadable spots as [unclear].',
+    '- Keep warning signs and regulations exact: never soften a prohibition.',
+    '- Under 400 words.',
+    '- ' + AI_REPLY_LANG()
+  ].join('\n');
+}
+
+function askSystem(){
+  return [
+    'You are Sights AI, answering a follow-up about something you already identified or translated for this traveller.',
+    'You have the earlier explanation, the photo (when image sending is on), and the conversation so far.',
+    '',
+    'Rules:',
+    '- ' + languageInstruction(false),
+    '- Answer the exact question first in one line, then add at most a few sentences of background.',
+    '- Be concrete about what is visible or what the text says; if it is not visible, say so plainly.',
+    '- No invented dates, attributions or quotes. Say "likely" when inferring.',
+    '- Under 160 words. Plain markdown, no headings, no tables.',
+    '- ' + AI_REPLY_LANG()
+  ].join('\n');
+}
+
+/* ------------------------------------------------------------------ *
+ * Message builders
+ * ------------------------------------------------------------------ */
+function geoText(){
+  if(!S.geo) return 'not shared';
+  return S.geo.lat.toFixed(5) + ', ' + S.geo.lon.toFixed(5) + (S.geo.acc ? ' (±' + Math.round(S.geo.acc) + ' m)' : '');
+}
+function primaryText(){
+  return [
+    'MODE: ' + (S.mode === 'identify' ? 'identify what is in the photo' : 'read and translate the text in the photo'),
+    'PLACE / CONTEXT: ' + (S.hint.trim() || 'not given'),
+    'COORDINATES: ' + geoText(),
+    'OUTPUT LANGUAGE: ' + langMeta().name,
+    '',
+    S.mode === 'identify' ? 'Identify and explain it.' : 'Read the text, translate it into ' + langMeta().name + ', and explain it.'
+  ].join('\n');
+}
+function withPhoto(text){
+  if(!S.photo) return { role:'user', content:text };
+  // Vision disabled: send text only but tell the model the photo exists so
+  // it asks for what it needs instead of pretending to see it.
+  if(S.cfg.vision === false) return { role:'user', content:text + '\n\n(Image sending is off, so answer from the text and say what you would need to see.)' };
+  // OpenAI-style multimodal content parts; S.photo is a JPEG data URL.
+  return { role:'user', content:[{ type:'text', text:text }, { type:'image_url', image_url:{ url:S.photo } }] };
+}
+function primaryMessages(){
+  return [
+    { role:'system', content: S.mode === 'identify' ? identifySystem() : translateSystem() },
+    withPhoto(primaryText())
+  ];
+}
+function contextText(){
+  const parts = [];
+  parts.push((S.mode === 'identify' ? 'EARLIER IDENTIFICATION:\n' : 'EARLIER TRANSLATION:\n') + S.a.trim());
+  if(S.hint.trim()) parts.push('PLACE / CONTEXT: ' + S.hint.trim());
+  if(S.geo) parts.push('COORDINATES: ' + geoText());
+  return parts.join('\n\n');
+}
+function askMessages(){
+  const msgs = [
+    { role:'system', content: askSystem() },
+    withPhoto(contextText())
+  ];
+  for(const m of S.ask){
+    if(!m.text.trim()) continue;
+    msgs.push({ role: m.role === 'bot' ? 'assistant' : 'user', content: m.text });
+  }
+  return msgs;
+}
+
+/* ------------------------------------------------------------------ *
+ * Markdown-lite
+ * ------------------------------------------------------------------ */
+function inlineMd(s){
+  return esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+}
+
+function mdToHtml(text){
+  const src = String(text || '').replace(/\r/g, '').trim();
+  if(!src) return '';
+  const out = [];
+  let para = [];
+  let list = null;
+
+  const flushPara = () => {
+    if(!para.length) return;
+    out.push('<p>' + para.map(inlineMd).join('<br>') + '</p>');
+    para = [];
+  };
+  const flushList = () => {
+    if(!list) return;
+    out.push('<' + list.type + '>' + list.items.map(i => '<li>' + inlineMd(i) + '</li>').join('') + '</' + list.type + '>');
+    list = null;
+  };
+
+  for(const raw of src.split('\n')){
+    const line = raw.trim();
+    if(!line){ flushPara(); flushList(); continue; }
+
+    const h = line.match(/^(#{1,4})\s+(.+)$/);
+    if(h){
+      flushPara(); flushList();
+      const lvl = Math.min(4, h[1].length + 1);
+      out.push('<h' + lvl + '>' + inlineMd(h[2]) + '</h' + lvl + '>');
+      continue;
+    }
+    const bullet = line.match(/^[-*•]\s+(.+)$/);
+    if(bullet){
+      flushPara();
+      if(!list || list.type !== 'ul'){ flushList(); list = { type:'ul', items:[] }; }
+      list.items.push(bullet[1]);
+      continue;
+    }
+    const num = line.match(/^\d{1,2}[.)]\s+(.+)$/);
+    if(num){
+      flushPara();
+      if(!list || list.type !== 'ol'){ flushList(); list = { type:'ol', items:[] }; }
+      list.items.push(num[1]);
+      continue;
+    }
+    flushList();
+    para.push(line);
+  }
+  flushPara();
+  flushList();
+  return out.join('');
+}
+
+/* ------------------------------------------------------------------ *
+ * Text cleanup for speech
+ * ------------------------------------------------------------------ */
+function speechText(md){
+  return String(md || '')
+    .replace(/\r/g, '')
+    .replace(/^#{1,6}\s*(.+)$/gm, '$1. ')
+    .replace(/^\s*[-*•]\s+/gm, '')
+    .replace(/^\s*\d{1,2}[.)]\s+/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\s\/\s/g, ', ')
+    .replace(/[*_#>`]/g, '')
+    .replace(/\s+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+// speechSynthesis stalls on very long utterances — strip markdown and
+// chunk by sentence (~200 chars) so each chunk gets its own utterance.
+function chunkForSpeech(text, max){
+  max = max || 200;
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if(!clean) return [];
+  const sentences = clean.match(/[^.!?。！？…]+[.!?。！？…]*\s*/g) || [clean];
+  const chunks = [];
+  let cur = '';
+  for(const s of sentences){
+    if((cur + s).length > max && cur.trim()){
+      chunks.push(cur.trim());
+      cur = '';
+    }
+    if(s.length > max){
+      const words = s.split(/\s+/);
+      for(const w of words){
+        if((cur + ' ' + w).length > max && cur.trim()){ chunks.push(cur.trim()); cur = ''; }
+        cur += (cur ? ' ' : '') + w;
+      }
+    } else {
+      cur += s;
+    }
+  }
+  if(cur.trim()) chunks.push(cur.trim());
+  return chunks;
+}
+
+/* ------------------------------------------------------------------ *
+ * Speech (browser-native voices)
+ * ------------------------------------------------------------------ */
+const synth = ('speechSynthesis' in window) ? window.speechSynthesis : null;
+// Generation counter: stale onend/onerror callbacks from a cancelled or
+// superseded utterance check gen and bail instead of corrupting state.
+const TTS = { queue:[], i:0, speaking:false, paused:false, title:'', rate:1, langCode:'en-US', gen:0 };
+let voices = [];
+
+// Voices load asynchronously in some browsers — the 'voiceschanged'
+// listener in wire() re-runs this once the list is populated.
+function refreshVoices(){
+  if(!synth) return;
+  voices = synth.getVoices() || [];
+  const code = langMeta().code;
+  const base = code.split('-')[0];
+  const mine = voices.filter(v => (v.lang || '').toLowerCase().indexOf(base) === 0);
+  const select = $('#voicePick');
+  if(!select) return;
+
+  if(!mine.length){
+    $('#voiceField').hidden = true;
+    return;
+  }
+  $('#voiceField').hidden = false;
+  const preferred = S.voiceURI && mine.some(v => v.voiceURI === S.voiceURI) ? S.voiceURI : '';
+  select.innerHTML = '<option value="">' + esc(t('voice.best')) + '</option>' + mine.map(v => (
+    '<option value="' + esc(v.voiceURI) + '"' + (v.voiceURI === preferred ? ' selected' : '') + '>' +
+      esc(v.name) + ' · ' + esc(v.lang) + (v.localService ? '' : ' ' + esc(t('voice.network'))) +
+    '</option>'
+  )).join('');
+}
+
+function pickVoice(){
+  const code = langMeta().code;
+  const base = code.split('-')[0].toLowerCase();
+  if(S.voiceURI){
+    const chosen = voices.find(v => v.voiceURI === S.voiceURI);
+    if(chosen) return chosen;
+  }
+  const exact = voices.filter(v => (v.lang || '').toLowerCase() === code.toLowerCase());
+  if(exact.length) return exact[0];
+  const loose = voices.filter(v => (v.lang || '').toLowerCase().indexOf(base) === 0);
+  return loose[0] || null;
+}
+
+function showPlayer(on){
+  $('#player').hidden = !on;
+  document.body.classList.toggle('hasPlayer', !!on);
+}
+
+function updatePlayer(){
+  const p = $('#player');
+  if(!p) return;
+  $('#pTitle').textContent = TTS.title || t('player.reading');
+  if(!TTS.speaking && !TTS.paused){
+    $('#pState').textContent = t('player.finished');
+    $('#playIcon').innerHTML = '<path d="M8 5.5v13l11-6.5z"/>';
+    $('#playPause').setAttribute('aria-label', t('player.playAria'));
+    return;
+  }
+  if(TTS.paused){
+    $('#pState').textContent = t('player.paused', { i: TTS.i + 1, n: TTS.queue.length });
+    $('#playIcon').innerHTML = '<path d="M8 5.5v13l11-6.5z"/>';
+    $('#playPause').setAttribute('aria-label', t('player.resumeAria'));
+  } else {
+    $('#pState').textContent = t('player.speakingPart', { i: Math.min(TTS.i + 1, TTS.queue.length), n: TTS.queue.length });
+    $('#playIcon').innerHTML = '<rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/>';
+    $('#playPause').setAttribute('aria-label', t('player.pauseAria'));
+  }
+  $('#rateBtn').textContent = (TTS.rate % 1 === 0 ? TTS.rate.toFixed(0) : String(TTS.rate)) + '×';
+}
+
+function stopSpeech(){
+  if(!synth) return;
+  TTS.gen += 1;
+  TTS.queue = []; TTS.i = 0; TTS.speaking = false; TTS.paused = false;
+  try { synth.cancel(); } catch(err) {}
+  showPlayer(false);
+}
+
+function speak(text, title){
+  if(!synth){ toast(t('tts.noSupport')); return; }
+  const clean = speechText(text);
+  const chunks = chunkForSpeech(clean);
+  if(!chunks.length){ toast(t('tts.nothing')); return; }
+
+  try { synth.cancel(); } catch(err) {}
+  TTS.gen += 1;
+  TTS.queue = chunks; TTS.i = 0; TTS.speaking = true; TTS.paused = false;
+  TTS.title = title || t('player.reading');
+  TTS.rate = Number(S.rate) || 1;
+  TTS.langCode = langMeta().code;
+  showPlayer(true);
+  updatePlayer();
+  speakNext();
+}
+
+function speakNext(){
+  if(!TTS.speaking) return;
+  const gen = TTS.gen;
+  if(TTS.i >= TTS.queue.length){
+    TTS.speaking = false;
+    TTS.paused = false;
+    updatePlayer();
+    setTimeout(() => { if(!TTS.speaking && gen === TTS.gen) stopSpeech(); }, 2600);
+    return;
+  }
+  const u = new SpeechSynthesisUtterance(TTS.queue[TTS.i]);
+  u.lang = TTS.langCode;
+  u.rate = TTS.rate;
+  const v = pickVoice();
+  if(v) u.voice = v;
+  u.onend = () => {
+    if(gen !== TTS.gen || !TTS.speaking || TTS.paused) return;
+    TTS.i += 1;
+    updatePlayer();
+    speakNext();
+  };
+  u.onerror = (e) => {
+    if(gen !== TTS.gen) return;
+    if(e && (e.error === 'interrupted' || e.error === 'canceled')) return;
+    TTS.speaking = false;
+    TTS.paused = false;
+    updatePlayer();
+    toast(t('tts.voiceStopped'));
+  };
+  try { synth.speak(u); } catch(err) { toast(t('tts.voiceFail')); }
+}
+
+function togglePause(){
+  if(!synth) return;
+  if(!TTS.speaking && !TTS.paused){
+    if(S.a.trim()) speak(S.a, S.title || t('tts.storyTitle'));
+    return;
+  }
+  if(TTS.paused){
+    TTS.paused = false;
+    try { synth.resume(); } catch(err) {}
+  } else {
+    TTS.paused = true;
+    try { synth.pause(); } catch(err) {}
+  }
+  updatePlayer();
+}
+
+function cycleRate(){
+  const rates = [0.9, 1, 1.15, 1.3];
+  const i = rates.indexOf(Number(S.rate));
+  S.rate = rates[(i + 1) % rates.length];
+  S.rate = Number(S.rate);
+  TTS.rate = S.rate;
+  $('#voiceRate').value = String(S.rate);
+  $('#rateBtn').textContent = (S.rate % 1 === 0 ? S.rate.toFixed(0) : String(S.rate)) + '×';
+  save();
+  if(TTS.speaking){
+    // restart the current chunk at the new speed
+    const remaining = TTS.queue.slice(TTS.i);
+    const title = TTS.title;
+    const wasPaused = TTS.paused;
+    try { synth.cancel(); } catch(err) {}
+    TTS.gen += 1;
+    TTS.queue = remaining; TTS.i = 0; TTS.speaking = true; TTS.paused = false;
+    TTS.title = title;
+    if(!wasPaused) speakNext(); else { TTS.paused = true; try { synth.pause(); } catch(err) {} }
+    updatePlayer();
+  } else {
+    updatePlayer();
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Images
+ * ------------------------------------------------------------------ */
+function loadImage(src){
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('bad image'));
+    img.src = src;
+  });
+}
+
+// Downscale to <=1280px JPEG q0.84 data URL — small enough for
+// localStorage and for vision-API payload limits.
+async function fileToDataUrl(file){
+  const obj = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(obj);
+    const sw = img.naturalWidth || img.width;
+    const sh = img.naturalHeight || img.height;
+    const max = 1280;
+    const scale = Math.min(1, max / Math.max(sw, sh));
+    const w = Math.max(1, Math.round(sw * scale));
+    const h = Math.max(1, Math.round(sh * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL('image/jpeg', 0.84);
+  } finally {
+    URL.revokeObjectURL(obj);
+  }
+}
+
+async function setPhotoFromFile(file){
+  if(!file || !file.type || file.type.indexOf('image/') !== 0) return;
+  try {
+    S.photo = await fileToDataUrl(file);
+    renderPhoto();
+    save();
+  } catch(err) {
+    toast(t('toast.badImage'));
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Toasts / lightbox
+ * ------------------------------------------------------------------ */
+let toastTimer = 0;
+function toast(msg){
+  const old = $('.toast');
+  if(old) old.remove();
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.setAttribute('role', 'status');
+  el.textContent = msg;
+  document.body.appendChild(el);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.remove(), 3200);
+}
+function openLightbox(url){
+  if(!url) return;
+  $('#lightboxImg').src = url;
+  $('#lightbox').hidden = false;
+}
+function closeLightbox(){
+  $('#lightbox').hidden = true;
+  $('#lightboxImg').removeAttribute('src');
+}
+
+/* ------------------------------------------------------------------ *
+ * Rendering
+ * ------------------------------------------------------------------ */
+function applyTheme(){
+  document.documentElement.setAttribute('data-theme', S.theme);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if(meta) meta.setAttribute('content', S.theme === 'dark' ? '#121313' : '#f5f3ee');
+  const tb = $('#themeBtn');
+  tb.setAttribute('aria-label', t(S.theme === 'dark' ? 'theme.toLight' : 'theme.toDark'));
+  tb.setAttribute('title', t(S.theme === 'dark' ? 'theme.toLight' : 'theme.toDark'));
+}
+
+function renderHeader(){
+  const configured = aiReady();
+  $('#statusPill').hidden = !configured;
+  $('#settingsBtn').hidden = !configured;
+  $('#connectBtn').hidden = configured;
+  $('#statusPill').classList.toggle('on', configured);
+  $('#statusText').textContent = configured ? S.cfg.model : t('status.noEndpoint');
+}
+
+function renderMode(){
+  const mode = S.mode;
+  $$('.seg [data-mode]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === mode)));
+  $('#introTitle').textContent = t(mk('title'));
+  $('#introText').textContent = t(mk('intro'));
+  $('#shotTitle').textContent = t(mk('shotTitle'));
+  $('#shotHint').textContent = t(mk('shotHint'));
+  $('#runBtn').textContent = t(mk('run'));
+  $('#hintLabel').innerHTML = esc(t(mk('hintLabel'))) + ' <span>' + esc(t('field.optional')) + '</span>';
+  $('#hint').placeholder = t(mk('hintPlaceholder'));
+  $('#askInput').placeholder = t(mk('askPlaceholder'));
+  $('#tabA').textContent = t(mk('tabA'));
+  $('#legendA').textContent = t(mk('legend'));
+  const s2 = t(mk('step2')) || [];
+  const s3 = t(mk('step3')) || [];
+  $('#step2Title').textContent = s2[0] || '';
+  $('#step2Text').textContent = s2[1] || '';
+  $('#step3Title').textContent = s3[0] || '';
+  $('#step3Text').textContent = s3[1] || '';
+  renderAskChips();
+}
+
+function renderPhoto(){
+  const has = !!S.photo;
+  $('#shotEmpty').hidden = has;
+  $('#shotFull').hidden = !has;
+  if(has) $('#shotImg').src = S.photo;
+}
+
+function renderGeo(){
+  const state = $('#geoState');
+  if(S.geo){
+    const acc = S.geo.acc ? t('geo.acc', { n: Math.round(S.geo.acc) }) : '';
+    state.textContent = t('geo.coords', { lat: S.geo.lat.toFixed(4), lon: S.geo.lon.toFixed(4) }) + acc;
+    state.classList.add('on');
+    $('#geoBtn').lastChild.textContent = ' ' + t('geo.remove');
+  } else {
+    state.textContent = t('geo.state');
+    state.classList.remove('on');
+    $('#geoBtn').lastChild.textContent = ' ' + t('geo.btn');
+  }
+}
+
+function renderLang(){
+  const sel = $('#lang');
+  const keep = S.lang;
+  sel.innerHTML = LANGS.map(l => '<option value="' + l.id + '"' + (l.id === keep ? ' selected' : '') + '>' + esc(l.name) + '</option>').join('');
+  refreshVoices();
+}
+
+function renderSetup(){
+  renderHeader();
+  renderMode();
+  renderPhoto();
+  renderGeo();
+  renderLang();
+  $('#hint').value = S.hint;
+  $('#autoSpeak').checked = !!S.autoSpeak;
+  $('#voiceRate').value = String(S.rate);
+}
+
+function renderAskChips(){
+  const chips = t(mk('chips')) || [];
+  $('#askChips').innerHTML = chips.map(c => '<button type="button" class="chip" data-ask="' + esc(c) + '">' + esc(c) + '</button>').join('');
+}
+
+const thinkingHtml = '<div class="thinking" role="status"><span>' + esc(t('chat.thinking')) + '</span><i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i></div>';
+
+function stripHeading(t){
+  return String(t || '').replace(/^\s*#{1,2}\s+[^\n]*\n+/, '');
+}
+
+function paintBodyA(){
+  const el = $('#bodyA');
+  const text = stripHeading(S.a);
+  el.innerHTML = text.trim() ? mdToHtml(text) : (S.busy === 'a' ? thinkingHtml : '');
+  $('#listenBtn').hidden = !text.trim();
+  $('#copyA').hidden = !text.trim();
+}
+
+const speakerSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l4 3.5v-11L7 10z"/><path d="M15.5 9.2a3.6 3.6 0 0 1 0 5.6M18 7a7 7 0 0 1 0 10"/></svg>';
+
+function renderAsk(){
+  const log = $('#askLog');
+  log.innerHTML = S.ask.map((m, i) => {
+    if(m.role === 'user') return '<div class="msg user">' + esc(m.text).replace(/\n/g, '<br>') + '</div>';
+    const body = m.text.trim() ? mdToHtml(m.text) : (S.busy === 'ask' && i === S.ask.length - 1 ? thinkingHtml : '');
+    return '<div class="msg bot"><div class="msgTop">' +
+      (m.text.trim() ? '<button class="spk" type="button" data-speak-ask="' + i + '" aria-label="' + esc(t('ask.listenAria')) + '">' + speakerSvg + '</button>' : '') +
+      '</div><div class="md">' + body + '</div></div>';
+  }).join('');
+  $('#askSend').disabled = !!S.busy;
+  $('#askInput').disabled = !!S.busy;
+}
+
+function renderError(){
+  if(!S.error){ $('#errBar').hidden = true; return; }
+  $('#errMsg').textContent = S.error;
+  $('#errBar').hidden = false;
+}
+
+function renderResult(){
+  $('#resThumb').src = S.photo || '';
+  $('#resTitle').textContent = S.title || t(S.mode === 'identify' ? 'res.fallback.identify' : 'res.fallback.translate');
+  const bits = [];
+  bits.push(langMeta().name);
+  if(S.hint.trim()) bits.push(S.hint.trim().slice(0, 40));
+  if(S.geo) bits.push(t('res.located'));
+  $('#resMeta').textContent = bits.join(' · ');
+  $('#tabA').textContent = t(mk('tabA'));
+  $('#tabAsk').textContent = t('tab.ask');
+  $$('#tabs [data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === S.tab)));
+  $('#paneA').hidden = S.tab !== 'a';
+  $('#paneAsk').hidden = S.tab !== 'ask';
+  paintBodyA();
+  renderAsk();
+  renderError();
+}
+
+let paintRaf = 0;
+function schedulePaint(){
+  if(paintRaf) return;
+  paintRaf = requestAnimationFrame(() => {
+    paintRaf = 0;
+    if(S.busy === 'a') paintBodyA();
+    else if(S.busy === 'ask') renderAsk();
+  });
+}
+
+function setTab(tab){
+  if(tab === 'ask' && !S.a.trim()) return;
+  S.tab = tab;
+  $$('#tabs [data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  $('#paneA').hidden = tab !== 'a';
+  $('#paneAsk').hidden = tab !== 'ask';
+  if(tab === 'ask') setTimeout(() => $('#askInput').focus(), 40);
+  window.scrollTo({ top:0, behavior:'smooth' });
+}
+
+function showView(which){
+  const result = which === 'result';
+  $('#setupView').hidden = result;
+  $('#resultView').hidden = !result;
+  if(!result) renderSetup();
+  window.scrollTo({ top:0 });
+}
+
+/* ------------------------------------------------------------------ *
+ * Runs
+ * ------------------------------------------------------------------ */
+// Models prepend "# Title" per the prompt contract — lift it into the
+// result header instead of showing it as part of the body.
+function splitTitle(raw){
+  const text = String(raw || '').replace(/\r/g, '').trim();
+  const m = text.match(/^#{1,2}\s+([^\n]+)\n+/);
+  if(m) return { title:m[1].replace(/[*_`#]/g, '').trim(), body:text.slice(m[0].length).trim() };
+  const first = text.split('\n')[0];
+  if(first && first.length <= 80 && !/^[-*#>]/.test(first) && !/\*\*/.test(first)){
+    return { title:first.trim(), body:text.split('\n').slice(1).join('\n').trim() };
+  }
+  return { title:'', body:text };
+}
+
+async function run(){
+  if(S.busy) return;
+  if(!S.photo){ toast(t('toast.addPhoto')); return; }
+  if(!aiReady()){ openSettings(); toast(t('toast.needEndpoint')); return; }
+
+  stopSpeech();
+  S.a = ''; S.title = ''; S.ask = []; S.error = ''; S.errorAt = ''; S.tab = 'a';
+  showView('result');
+  renderResult();
+
+  S.busy = 'a';
+  const ctrl = new AbortController();
+  S.abort = ctrl;
+
+  try {
+    const raw = await chat(primaryMessages(), {
+      maxTokens: S.mode === 'identify' ? 1000 : 1150,
+      signal: ctrl.signal,
+      onDelta: txt => { S.a = txt; schedulePaint(); }
+    });
+    const split = splitTitle(raw);
+    S.title = split.title || t(S.mode === 'identify' ? 'res.fallback.identify' : 'res.fallback.translate');
+    S.a = split.body;
+    S.errorAt = '';
+    S.busy = '';
+    S.abort = null;
+    save();
+    renderResult();
+    if(S.autoSpeak) speak(S.a, S.title);
+  } catch(err) {
+    S.busy = '';
+    S.abort = null;
+    S.error = describeFetchError(err);
+    S.errorAt = 'a';
+    S.title = S.title || t(S.mode === 'identify' ? 'res.fallback.identify' : 'res.fallback.translate');
+    save();
+    renderResult();
+  }
+}
+
+async function ask(text){
+  const q = String(text || '').trim();
+  if(!q || S.busy) return;
+  if(!S.a.trim()){ toast(t('toast.askFirst')); return; }
+
+  stopSpeech();
+  S.ask.push({ role:'user', text:q });
+  S.ask.push({ role:'bot', text:'' });
+  S.busy = 'ask';
+  S.error = '';
+  S.errorAt = '';
+  const ctrl = new AbortController();
+  S.abort = ctrl;
+  $('#askInput').value = '';
+  renderAsk();
+  renderError();
+
+  try {
+    await chat(askMessages(), {
+      maxTokens: 600,
+      signal: ctrl.signal,
+      onDelta: txt => {
+        const last = S.ask[S.ask.length - 1];
+        if(last && last.role === 'bot') last.text = txt;
+        schedulePaint();
+      }
+    });
+    S.busy = '';
+    S.abort = null;
+    S.errorAt = '';
+    save();
+    renderAsk();
+    const last = S.ask[S.ask.length - 1];
+    if(S.autoSpeak && last && last.role === 'bot') speak(last.text, t('tts.answerTitle'));
+  } catch(err) {
+    S.busy = '';
+    S.abort = null;
+    const last = S.ask[S.ask.length - 1];
+    if(last && last.role === 'bot' && !last.text.trim()) S.ask.pop();
+    S.error = describeFetchError(err);
+    S.errorAt = 'ask';
+    renderAsk();
+    renderError();
+  }
+}
+
+// Re-run the last user question after trimming trailing bot/empty entries
+// so the regenerated answer replaces the failed one in place.
+function retryAsk(){
+  const lastUser = S.ask.slice().reverse().find(m => m.role === 'user');
+  if(!lastUser) return false;
+  while(S.ask.length && S.ask[S.ask.length - 1].role !== 'user') S.ask.pop();
+  if(S.ask.length) S.ask.pop();
+  S.error = '';
+  S.errorAt = '';
+  if(S.tab !== 'ask') setTab('ask');
+  ask(lastUser.text);
+  return true;
+}
+
+function retry(){
+  if(S.busy) return;
+  if(S.errorAt === 'ask' && retryAsk()) return;
+  if(S.errorAt === 'a' || !S.a.trim()) run();
+}
+
+function newScan(){
+  stopSpeech();
+  S.a = ''; S.title = ''; S.ask = []; S.error = ''; S.errorAt = ''; S.photo = '';
+  S.tab = 'a';
+  save();
+  renderSetup();
+  showView('setup');
+}
+
+/* ------------------------------------------------------------------ *
+ * Settings
+ * ------------------------------------------------------------------ */
+function openSettings(){
+  $('#cfgUrl').value = S.cfg.baseUrl || '';
+  $('#cfgKey').value = S.cfg.apiKey || '';
+  $('#cfgModel').value = S.cfg.model || '';
+  $('#cfgTemp').value = S.cfg.temperature == null ? 0.4 : S.cfg.temperature;
+  $('#cfgTempVal').textContent = Number($('#cfgTemp').value).toFixed(2);
+  $('#cfgVision').checked = !!S.cfg.vision;
+  $('#cfgKey').type = 'password';
+  $('#toggleKey').textContent = t('settings.show');
+  $('#modelChips').hidden = true;
+  $('#modelChips').innerHTML = '';
+  setTest('');
+  updateResolved();
+  $('#settingsSheet').hidden = false;
+  setTimeout(() => $('#cfgUrl').focus(), 60);
+}
+function closeSettings(){ $('#settingsSheet').hidden = true; }
+function updateResolved(){
+  const raw = $('#cfgUrl').value.trim();
+  $('#cfgResolved').textContent = raw ? resolveEndpoint(raw) : t('settings.dash');
+}
+function readSettingsForm(){
+  let url = $('#cfgUrl').value.trim();
+  // Bare hostnames get https:// so users can paste "host/v1" directly.
+  if(url && !/^https?:\/\//i.test(url)) url = 'https://' + url;
+  return {
+    baseUrl: url.replace(/\/+$/, ''),
+    apiKey: $('#cfgKey').value.trim(),
+    model: $('#cfgModel').value.trim(),
+    temperature: Number($('#cfgTemp').value),
+    vision: $('#cfgVision').checked
+  };
+}
+function setTest(msg, kind){
+  const el = $('#testResult');
+  el.textContent = msg;
+  el.className = 'testResult' + (kind ? ' ' + kind : '');
+}
+async function testConnection(){
+  const cfg = readSettingsForm();
+  if(!cfg.baseUrl || !cfg.model){ setTest(t('test.needBoth'), 'bad'); return; }
+  setTest(t('test.testing', { model: cfg.model }));
+  try {
+    const out = await chat([{ role:'user', content:'Reply with exactly one word: ready' }], { stream:false, cfg, maxTokens:12 });
+    setTest(t('test.connected', { reply: String(out).trim().slice(0, 40) }), 'ok');
+  } catch(err) {
+    setTest(describeFetchError(err), 'bad');
+  }
+}
+async function fetchModels(){
+  const cfg = readSettingsForm();
+  if(!cfg.baseUrl){ setTest(t('test.needUrl'), 'bad'); return; }
+  const url = resolveEndpoint(cfg.baseUrl).replace(/\/chat\/completions$/i, '') + '/models';
+  setTest(t('test.listing'));
+  try {
+    const res = await fetch(url, { headers: authHeaders(cfg) });
+    if(!res.ok){ setTest(t('test.listFail', { status: res.status }), 'bad'); return; }
+    const data = await res.json();
+    const list = ((data && (data.data || data.models)) || [])
+      .map(m => (m && (m.id || m.name)) || '')
+      .filter(Boolean)
+      .slice(0, 120);
+    if(!list.length){ setTest(t('test.noModels'), 'bad'); return; }
+    const box = $('#modelChips');
+    box.hidden = false;
+    box.innerHTML = list.map(id => '<button type="button" data-model="' + esc(id) + '">' + esc(id) + '</button>').join('');
+    setTest(t('test.modelsFound', { n: list.length }), 'ok');
+  } catch(err) {
+    setTest(describeFetchError(err), 'bad');
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Location
+ * ------------------------------------------------------------------ */
+function toggleGeo(){
+  if(S.geo){
+    S.geo = null;
+    renderGeo();
+    save();
+    toast(t('toast.locRemoved'));
+    return;
+  }
+  if(!navigator.geolocation){ toast(t('toast.noGeo')); return; }
+  $('#geoState').textContent = t('geo.asking');
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      S.geo = { lat:pos.coords.latitude, lon:pos.coords.longitude, acc:pos.coords.accuracy || 0 };
+      renderGeo();
+      save();
+      toast(t('toast.locAdded'));
+    },
+    err => {
+      renderGeo();
+      const msg = err && err.code === 1 ? t('toast.geoDenied')
+        : err && err.code === 2 ? t('toast.geoUnavailable')
+        : t('toast.geoFail');
+      toast(msg);
+    },
+    { enableHighAccuracy:false, timeout:10000, maximumAge:120000 }
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * Wiring
+ * ------------------------------------------------------------------ */
+function grow(el){
+  el.style.height = 'auto';
+  el.style.height = Math.min(130, el.scrollHeight) + 'px';
+}
+
+function wire(){
+  $('#setupView').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-mode]');
+    if(b && b.dataset.mode !== S.mode){
+      stopSpeech();
+      S.mode = b.dataset.mode;
+      S.photo = '';
+      S.a = ''; S.title = ''; S.ask = []; S.error = ''; S.errorAt = '';
+      save();
+      renderSetup();
+    }
+  });
+
+  $('#hint').addEventListener('input', (e) => { S.hint = e.target.value; save(); });
+  $('#lang').addEventListener('change', (e) => {
+    S.lang = e.target.value;
+    save();
+    refreshVoices();
+  });
+  $('#voiceRate').addEventListener('change', (e) => {
+    S.rate = Number(e.target.value);
+    TTS.rate = S.rate;
+    setRateLabel();
+    save();
+  });
+  $('#voicePick').addEventListener('change', (e) => { S.voiceURI = e.target.value; save(); });
+  $('#autoSpeak').addEventListener('change', (e) => { S.autoSpeak = e.target.checked; save(); });
+  $('#geoBtn').addEventListener('click', toggleGeo);
+
+  if(matchMedia('(hover:hover) and (pointer:fine)').matches) $('#snapBtn').hidden = true;
+  $('#snapBtn').addEventListener('click', () => $('#camInput').click());
+  $('#pickBtn').addEventListener('click', () => $('#fileInput').click());
+  $('#retakeBtn').addEventListener('click', () => $('#fileInput').click());
+  $('#removeShot').addEventListener('click', () => { S.photo = ''; renderPhoto(); save(); });
+  ['fileInput', 'camInput'].forEach(id => {
+    $('#' + id).addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      for(const f of files){ await setPhotoFromFile(f); break; }
+    });
+  });
+  $('#shotImg').addEventListener('click', () => openLightbox(S.photo));
+  $('#resThumb').addEventListener('click', () => openLightbox(S.photo));
+  $('#lightboxClose').addEventListener('click', closeLightbox);
+  $('#lightbox').addEventListener('click', (e) => { if(e.target.id === 'lightbox') closeLightbox(); });
+
+  $('#runBtn').addEventListener('click', run);
+  $('#newBtn').addEventListener('click', newScan);
+  $('#brandHome').addEventListener('click', () => showView('setup'));
+  $('#retryBtn').addEventListener('click', retry);
+
+  $('#tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tab]');
+    if(b) setTab(b.dataset.tab);
+  });
+
+  $('#listenBtn').addEventListener('click', () => {
+    if(!S.a.trim()){ toast(t('tts.nothing')); return; }
+    if(TTS.speaking || TTS.paused){ stopSpeech(); return; }
+    speak(S.a, S.title);
+  });
+  $('#copyA').addEventListener('click', () => copyText(S.a));
+
+  $('#askChips').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ask]');
+    if(b) ask(b.dataset.ask);
+  });
+  $('#askLog').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-speak-ask]');
+    if(!b) return;
+    const m = S.ask[Number(b.dataset.speakAsk)];
+    if(m && m.text.trim()) speak(m.text, t('tts.answerTitle'));
+  });
+  $('#askForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = $('#askInput');
+    const txt = input.value;
+    input.value = '';
+    grow(input);
+    ask(txt);
+  });
+  const askInput = $('#askInput');
+  askInput.addEventListener('input', () => grow(askInput));
+  const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  askInput.addEventListener('keydown', (e) => {
+    // isComposing skips Enter presses that belong to an IME composition.
+    if(e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse){
+      e.preventDefault();
+      $('#askForm').requestSubmit();
+    }
+  });
+
+  /* player */
+  $('#playPause').addEventListener('click', togglePause);
+  $('#stopBtn').addEventListener('click', stopSpeech);
+  $('#rateBtn').addEventListener('click', cycleRate);
+
+  /* header + settings */
+  $('#themeBtn').addEventListener('click', () => {
+    S.theme = S.theme === 'dark' ? 'light' : 'dark';
+    applyTheme();
+    save();
+  });
+  $('#connectBtn').addEventListener('click', openSettings);
+  $('#statusPill').addEventListener('click', openSettings);
+  $('#settingsBtn').addEventListener('click', openSettings);
+  $$('[data-close-settings]').forEach(el => el.addEventListener('click', closeSettings));
+
+  $('#toggleKey').addEventListener('click', () => {
+    const k = $('#cfgKey');
+    const show = k.type === 'password';
+    k.type = show ? 'text' : 'password';
+    $('#toggleKey').textContent = show ? t('settings.hide') : t('settings.show');
+  });
+  $('#cfgUrl').addEventListener('input', updateResolved);
+  $('#cfgTemp').addEventListener('input', (e) => { $('#cfgTempVal').textContent = Number(e.target.value).toFixed(2); });
+  $('#fetchModels').addEventListener('click', fetchModels);
+  $('#testConn').addEventListener('click', testConnection);
+  $('#modelChips').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-model]');
+    if(!b) return;
+    $('#cfgModel').value = b.dataset.model;
+    setTest(t('test.modelSet', { model: b.dataset.model }), 'ok');
+  });
+  $('#settingsForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    S.cfg = readSettingsForm();
+    save();
+    renderHeader();
+    closeSettings();
+    toast(t('toast.saved'));
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if(e.key === 'Escape'){
+      if(!$('#lightbox').hidden) closeLightbox();
+      else if(!$('#settingsSheet').hidden) closeSettings();
+      else if(TTS.speaking || TTS.paused) stopSpeech();
+    }
+  });
+
+  window.addEventListener('beforeunload', () => { if(synth) { try { synth.cancel(); } catch(err) {} } });
+  if(synth) synth.addEventListener('voiceschanged', refreshVoices);
+}
+
+function setRateLabel(){
+  $('#rateBtn').textContent = (S.rate % 1 === 0 ? S.rate.toFixed(0) : String(S.rate)) + '×';
+}
+
+function copyText(text){
+  const txt = String(text || '').trim();
+  if(!txt){ toast(t('tts.nothing')); return; }
+  navigator.clipboard.writeText(txt).then(
+    () => toast(t('toast.copied')),
+    () => toast(t('toast.copyFail'))
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * Boot
+ * ------------------------------------------------------------------ */
+load();
+applyTheme();
+wire();
+renderSetup();
+refreshVoices();
+setRateLabel();
+
+if(S.photo && S.a.trim()){
+  renderResult();
+  showView('result');
+} else {
+  showView('setup');
+}
+
+/* ---------- Language selector ---------- */
+// Custom dropdown: the button face swaps to a short code on small screens
+// via CSS, while the menu always lists full names. Each language is a
+// separate HTML file, so picking one navigates to it.
+const langSelect = document.getElementById('langSelect');
+if (langSelect) {
+  const langBtn = langSelect.querySelector('.lang-btn');
+  const langMenu = langSelect.querySelector('.lang-menu');
+  const langItems = [...langMenu.querySelectorAll('li')];
+  const langFull = langBtn.querySelector('.lang-full');
+  const langCode = langBtn.querySelector('.lang-code');
+  const curFile = location.pathname.split('/').pop() || 'index.html';
+  const markLang = () => {
+    langItems.forEach(li => {
+      const on = li.dataset.value === curFile;
+      li.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) { langFull.textContent = li.dataset.full; langCode.textContent = li.dataset.code; }
+    });
+  };
+  const closeLang = () => { langMenu.hidden = true; langBtn.setAttribute('aria-expanded', 'false'); };
+  markLang();
+  langBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    const open = langMenu.hidden;
+    langMenu.hidden = !open;
+    langBtn.setAttribute('aria-expanded', String(open));
+  });
+  langItems.forEach(li => li.addEventListener('click', () => { location.href = li.dataset.value; }));
+  document.addEventListener('click', e => { if (!langSelect.contains(e.target)) closeLang(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLang(); });
+}
+
+/* ---------- Share ---------- */
+// navigator.share where available (mobile share sheet); otherwise copy
+// the URL and confirm with a toast.
+async function sharePage(){
+  const data = { title: document.title, url: location.href };
+  try {
+    if (navigator.share) { await navigator.share(data); }
+    else {
+      await navigator.clipboard.writeText(location.href);
+      toast(t('nav.copied'));
+    }
+  } catch (e) {}
+}
+const shareBtn = document.getElementById('shareBtn');
+if (shareBtn) shareBtn.addEventListener('click', sharePage);
+const footShare = document.getElementById('footShare');
+if (footShare) footShare.addEventListener('click', sharePage);
+
+/* ---------- Contact dialog ---------- */
+const contactSheet = document.getElementById('contactSheet');
+const contactForm = document.getElementById('contactForm');
+const contactStatus = document.getElementById('contactStatus');
+const cfSend = document.getElementById('cfSend');
+
+function closeContact(){ if (contactSheet) contactSheet.hidden = true; }
+document.querySelectorAll('[data-contact-open]').forEach(btn => btn.addEventListener('click', () => {
+  if (!contactSheet) return;
+  contactStatus.hidden = true; contactStatus.textContent = '';
+  contactStatus.className = 'cStatus';
+  contactSheet.hidden = false;
+  const n = document.getElementById('cfName'); if (n) n.focus();
+}));
+document.querySelectorAll('[data-close-contact]').forEach(el => el.addEventListener('click', closeContact));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && contactSheet && !contactSheet.hidden) closeContact(); });
+
+if (contactForm) contactForm.addEventListener('submit', async ev => {
+  ev.preventDefault();
+  if (cfSend.disabled) return;
+  const status = (msg, ok) => {
+    contactStatus.hidden = false;
+    contactStatus.textContent = msg;
+    contactStatus.className = 'cStatus ' + (ok ? 'ok' : 'err');
+  };
+  const name = document.getElementById('cfName').value.trim();
+  const email = document.getElementById('cfEmail').value.trim();
+  const message = document.getElementById('cfMessage').value.trim();
+  if (!name) { status(t('contact.errName'), false); return; }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { status(t('contact.errEmail'), false); return; }
+  if (message.length < 10) { status(t('contact.errMessage'), false); return; }
+  cfSend.disabled = true;
+  const sendLabel = cfSend.querySelector('span');
+  const oldLabel = sendLabel ? sendLabel.textContent : '';
+  if (sendLabel) sendLabel.textContent = t('contact.sending');
+  try {
+    const body = new URLSearchParams({
+      name, email, message,
+      // Honeypot: bots fill hidden fields, humans never see this input.
+      website: document.querySelector('#contactForm [name="website"]').value || ''
+    });
+    const res = await fetch('https://jctansg.alwaysdata.net/contact/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+      body
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      contactForm.reset();
+      status(t('contact.success'), true);
+      setTimeout(closeContact, 2200);
+    } else {
+      status(t('contact.error'), false);
+    }
+  } catch (e) {
+    status(t('contact.error'), false);
+  } finally {
+    cfSend.disabled = false;
+    if (sendLabel) sendLabel.textContent = oldLabel;
+  }
+});
+
+
+})();

@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<script>
+/* Apply the saved theme before first paint to avoid a flash. */
+try {
+  var saved = JSON.parse(localStorage.getItem('sights-ai') || 'null');
+  if (saved && saved.theme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+} catch (e) {}
+</script>
+<title>Sights AI — arahkan, jepret, pahami</title>
+<meta name="description" content="Jepret karya seni, landmark, rambu atau label dinding. Sights AI mengidentifikasinya, menceritakan kisah 30 detik, membacakannya keras-keras dan menjawab pertanyaan lanjutan.">
+<meta name="keywords" content="AI camera, identify artwork, landmark identifier, sign translator, museum guide, travel AI, visual recognition, bring your own AI, private AI camera">
+<meta name="author" content="AIKit">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" id="themeColor" content="#f5f3ee">
+<meta name="color-scheme" content="light dark">
+<link rel="canonical" href="https://jctansg.github.io/sights-ai/id.html">
+<link rel="alternate" hreflang="en" href="https://jctansg.github.io/sights-ai/">
+<link rel="alternate" hreflang="zh" href="https://jctansg.github.io/sights-ai/zh.html">
+<link rel="alternate" hreflang="hi" href="https://jctansg.github.io/sights-ai/hi.html">
+<link rel="alternate" hreflang="es" href="https://jctansg.github.io/sights-ai/es.html">
+<link rel="alternate" hreflang="fr" href="https://jctansg.github.io/sights-ai/fr.html">
+<link rel="alternate" hreflang="id" href="https://jctansg.github.io/sights-ai/id.html">
+<link rel="alternate" hreflang="pt" href="https://jctansg.github.io/sights-ai/pt.html">
+<link rel="alternate" hreflang="ru" href="https://jctansg.github.io/sights-ai/ru.html">
+<link rel="alternate" hreflang="ar" href="https://jctansg.github.io/sights-ai/ar.html">
+<link rel="alternate" hreflang="ja" href="https://jctansg.github.io/sights-ai/ja.html">
+<link rel="alternate" hreflang="ko" href="https://jctansg.github.io/sights-ai/ko.html">
+<link rel="alternate" hreflang="vn" href="https://jctansg.github.io/sights-ai/vn.html">
+<link rel="alternate" hreflang="x-default" href="https://jctansg.github.io/sights-ai/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://jctansg.github.io/sights-ai/id.html">
+<meta property="og:title" content="Sights AI — arahkan, jepret, pahami">
+<meta property="og:description" content="Jepret karya seni, landmark, rambu atau label dinding. Sights AI mengidentifikasinya, menceritakan kisah 30 detik, membacakannya keras-keras dan menjawab pertanyaan lanjutan.">
+<meta property="og:site_name" content="AIKit">
+<meta property="og:locale" content="id_ID">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta property="og:locale:alternate" content="hi_IN">
+<meta property="og:locale:alternate" content="es_ES">
+<meta property="og:locale:alternate" content="fr_FR">
+<meta property="og:locale:alternate" content="id_ID">
+<meta property="og:locale:alternate" content="pt_BR">
+<meta property="og:locale:alternate" content="ru_RU">
+<meta property="og:locale:alternate" content="ar_SA">
+<meta property="og:locale:alternate" content="ja_JP">
+<meta property="og:locale:alternate" content="ko_KR">
+<meta property="og:locale:alternate" content="vi_VN">
+<meta property="og:image" content="https://jctansg.github.io/sights-ai/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="Sights AI — point your camera at art, landmarks and signs, and get spoken explanations in your language">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Sights AI — arahkan, jepret, pahami">
+<meta name="twitter:description" content="Jepret karya seni, landmark, rambu atau label dinding. Sights AI mengidentifikasinya, menceritakan kisah 30 detik, membacakannya keras-keras dan menjawab pertanyaan lanjutan.">
+<meta name="twitter:image" content="https://jctansg.github.io/sights-ai/og-image.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "url": "https://jctansg.github.io/sights-ai/id.html",
+  "inLanguage": "id",
+  "name": "Sights AI",
+  "description": "Jepret karya seni, landmark, rambu atau label dinding. Sights AI mengidentifikasinya, menceritakan kisah 30 detik, membacakannya keras-keras dan menjawab pertanyaan lanjutan.",
+  "applicationCategory": "TravelApplication",
+  "operatingSystem": "Any",
+  "browserRequirements": "Requires JavaScript",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "featureList": [
+    "Photo identification of artworks, landmarks, artefacts and signs",
+    "Spoken 30-second stories via on-device browser voices",
+    "Translate mode for wall labels, menus and street signs",
+    "Optional geolocation to disambiguate landmarks",
+    "Bring your own OpenAI-compatible AI endpoint",
+    "Private by default — everything stays in your browser"
+  ]
+}
+</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2032%2032%27%3E%3Crect%20width%3D%2732%27%20height%3D%2732%27%20rx%3D%279%27%20fill%3D%27%237b2d26%27%2F%3E%3Cg%20fill%3D%27none%27%20stroke%3D%27%23f8f3ea%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%3E%3Cpath%20d%3D%27M7%2012V9a2%202%200%200%201%202-2h3%27%2F%3E%3Cpath%20d%3D%27M20%207h3a2%202%200%200%201%202%202v3%27%2F%3E%3Cpath%20d%3D%27M25%2020v3a2%202%200%200%201-2%202h-3%27%2F%3E%3Cpath%20d%3D%27M12%2025H9a2%202%200%200%201-2-2v-3%27%2F%3E%3C%2Fg%3E%3Ccircle%20cx%3D%2716%27%20cy%3D%2716%27%20r%3D%274.4%27%20fill%3D%27none%27%20stroke%3D%27%23f8f3ea%27%20stroke-width%3D%271.8%27%2F%3E%3Ccircle%20cx%3D%2716%27%20cy%3D%2716%27%20r%3D%271.8%27%20fill%3D%27%23d9b46a%27%2F%3E%3C%2Fsvg%3E">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="bar">
+    <button class="brand" id="brandHome" type="button" aria-label="Sights AI home" data-i18n-attr="aria-label:brand.home" title="Sights AI">
+      <span class="brandMark" aria-hidden="true"><img class="brandMarkImg" src="icon.svg" alt="" width="30" height="30"></span>
+      <span class="brandText"><b>Sights AI</b></span>
+    </button>
+    <div class="barRight">
+      <button class="statusPill" id="statusPill" type="button" title="Open AI settings" data-i18n-attr="title:status.pillTitle" hidden>
+        <i></i><span id="statusText">No endpoint</span>
+      </button>
+      <button class="btn primary tiny connectBtn" id="connectBtn" type="button" hidden>
+        <svg class="connectIco" viewBox="5 1 14 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+        <span class="connectTxt" data-i18n="connect.btn">Connect your AI</span><span class="connectShort">AI</span>
+      </button>
+      <div class="lang-select" id="langSelect">
+        <button class="lang-btn" type="button" aria-haspopup="listbox" aria-expanded="false">
+          <span class="lang-full">English</span><span class="lang-code">EN</span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <ul class="lang-menu" role="listbox" hidden>
+          <li role="option" data-value="index.html" data-full="English" data-code="EN" aria-selected="false">English</li>
+          <li role="option" data-value="zh.html" data-full="中文" data-code="ZH" aria-selected="false">中文</li>
+          <li role="option" data-value="hi.html" data-full="हिन्दी" data-code="HI" aria-selected="false">हिन्दी</li>
+          <li role="option" data-value="es.html" data-full="Español" data-code="ES" aria-selected="false">Español</li>
+          <li role="option" data-value="fr.html" data-full="Français" data-code="FR" aria-selected="false">Français</li>
+          <li role="option" data-value="id.html" data-full="Bahasa Indonesia" data-code="ID" aria-selected="true">Bahasa Indonesia</li>
+          <li role="option" data-value="pt.html" data-full="Português" data-code="PT" aria-selected="false">Português</li>
+          <li role="option" data-value="ru.html" data-full="Русский" data-code="RU" aria-selected="false">Русский</li>
+          <li role="option" data-value="ar.html" data-full="العربية" data-code="AR" aria-selected="false">العربية</li>
+          <li role="option" data-value="ja.html" data-full="日本語" data-code="JA" aria-selected="false">日本語</li>
+          <li role="option" data-value="ko.html" data-full="한국어" data-code="KO" aria-selected="false">한국어</li>
+          <li role="option" data-value="vn.html" data-full="Tiếng Việt" data-code="VN" aria-selected="false">Tiếng Việt</li>
+        </ul>
+      </div>
+      <button class="shareBtn" id="shareBtn" type="button" data-i18n-attr="aria-label:nav.share;title:nav.share" aria-label="Share" title="Share">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          <span class="shareTxt" data-i18n="nav.share">Share</span>
+      </button>
+      <button class="iconBtn" id="themeBtn" type="button" data-i18n-attr="aria-label:theme.toDark;title:theme.toDark" aria-label="Switch to dark theme" title="Switch to dark theme">
+        <svg class="iconSun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4L7 7M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6"/></svg>
+        <svg class="iconMoon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.2 8.2 0 019.5 4a8.3 8.3 0 1010.5 10.5z"/></svg>
+      </button>
+      <button class="iconBtn" id="settingsBtn" type="button" aria-label="AI settings" title="AI settings" data-i18n-attr="aria-label:settings.aria;title:settings.aria" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h8M17 7h3M4 17h3M12 17h8"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<!-- ============================ SETUP ============================ -->
+<main class="wrap" id="setupView">
+  <div class="seg" role="tablist" aria-label="What are you looking at" data-i18n-attr="aria-label:seg.aria">
+    <button type="button" role="tab" data-mode="identify" aria-selected="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2a2 2 0 0 0 1.6-.8l.5-.7A1.6 1.6 0 0 1 11.1 4h1.8a1.6 1.6 0 0 1 1.3.5l.5.7a2 2 0 0 0 1.6.8h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.3" r="3.3"/></svg>
+      <span data-i18n="mode.identify.label">Identify</span>
+    </button>
+    <button type="button" role="tab" data-mode="translate" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h9M8.5 5v2c0 3.4-2 6.2-4.5 8"/><path d="M6 10.5c.9 2 2.7 3.7 5 4.5"/><path d="M13 20l4.2-10L21.4 20M14.8 16.2h4.8"/></svg>
+      <span data-i18n="mode.translate.label">Translate</span>
+    </button>
+  </div>
+
+  <div class="intro">
+    <h1 id="introTitle">Look. Listen.</h1>
+    <p id="introText">Snap a painting, landmark, artefact or street sign. Sights AI tells you what it is in 30 seconds, why it matters, and what to look for up close — then reads it aloud so you can keep walking.</p>
+  </div>
+
+  <section class="shot">
+    <div class="shotEmpty" id="shotEmpty">
+      <div class="shotIcon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2a2 2 0 0 0 1.6-.8l.5-.7A1.6 1.6 0 0 1 11.1 4h1.8a1.6 1.6 0 0 1 1.3.5l.5.7a2 2 0 0 0 1.6.8h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/>
+          <circle cx="12" cy="12.3" r="3.3"/>
+        </svg>
+      </div>
+      <p class="shotTitle" id="shotTitle">Snap what you're looking at</p>
+      <p class="shotHint" id="shotHint">Get the whole object or label in frame, fill the width, avoid glare and reflections.</p>
+      <div class="shotBtns">
+        <button class="btn primary" id="snapBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2a2 2 0 0 0 1.6-.8l.5-.7A1.6 1.6 0 0 1 11.1 4h1.8a1.6 1.6 0 0 1 1.3.5l.5.7a2 2 0 0 0 1.6.8h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.3" r="3.3"/></svg>
+          <span data-i18n="shot.take">Take photo</span>
+        </button>
+        <button class="btn ghost" id="pickBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M20.5 15l-4.6-4.6L7 19"/></svg>
+          <span data-i18n="shot.choose">Choose photo</span>
+        </button>
+      </div>
+    </div>
+    <div class="shotFull" id="shotFull" hidden>
+      <img id="shotImg" alt="Your photo" data-i18n-attr="alt:shot.imgAlt">
+      <div class="shotOverlay">
+        <button class="btn tiny" id="retakeBtn" type="button" data-i18n="shot.retake">Retake</button>
+        <button class="iconBtn" id="removeShot" type="button" aria-label="Remove photo" data-i18n-attr="aria-label:shot.remove">✕</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="field">
+      <label for="hint" id="hintLabel">Where are you / anything you know? <span data-i18n="field.optional">optional</span></label>
+      <input class="input" id="hint" type="text" autocomplete="off" placeholder="e.g. British Museum room 18, Shoreditch street art">
+    </div>
+
+    <div class="row2">
+      <div class="field">
+        <label for="lang" data-i18n="field.lang">Explain in</label>
+        <select class="input" id="lang"></select>
+      </div>
+      <div class="field">
+        <label for="voiceRate" data-i18n="field.rate">Reading speed</label>
+        <select class="input" id="voiceRate">
+          <option value="0.9" data-i18n="rate.09">Slower · 0.9×</option>
+          <option value="1" selected data-i18n="rate.1">Normal · 1×</option>
+          <option value="1.15" data-i18n="rate.115">Brisk · 1.15×</option>
+          <option value="1.3" data-i18n="rate.13">Fast · 1.3×</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field" id="voiceField" hidden>
+      <label for="voicePick"><span data-i18n="voice.label">Voice</span> <span data-i18n="voice.note">browser voices</span></label>
+      <select class="input" id="voicePick"></select>
+    </div>
+
+    <div class="field">
+      <label id="geoLabel"><span data-i18n="geo.label">Location</span> <span data-i18n="geo.note">optional, helps identify landmarks</span></label>
+      <div class="geoRow">
+        <button class="btn ghost tiny" id="geoBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s6.5-5.4 6.5-10.2A6.5 6.5 0 0 0 5.5 10.8C5.5 15.6 12 21 12 21z"/><circle cx="12" cy="10.6" r="2.4"/></svg>
+          <span data-i18n="geo.btn">Use my location</span>
+        </button>
+        <span class="geoState" id="geoState" data-i18n="geo.state">Not shared</span>
+      </div>
+      <p class="hintLine" data-i18n="geo.hint">Coordinates go only to your AI endpoint, with this request.</p>
+    </div>
+
+    <div class="toggleRow">
+      <div class="tl">
+        <label for="autoSpeak" data-i18n="autoSpeak.label">Read answers aloud automatically</label>
+        <p data-i18n="autoSpeak.desc">Hands-free: the explanation starts speaking as soon as it arrives. Uses your browser's built-in voices.</p>
+      </div>
+      <input type="checkbox" class="switch" id="autoSpeak" checked>
+    </div>
+  </section>
+
+  <button class="btn primary big" id="runBtn" type="button">Identify it</button>
+  <p class="ctaHint" data-i18n="cta.hint">Photo, location and question go only to the AI endpoint you configure.</p>
+
+  <ol class="how" id="howList">
+    <li><span class="n">01</span><div><b data-i18n="how1.title">Snap it</b><p data-i18n="how1.desc">Artwork, artefact, building, plaque or sign — one clear photo.</p></div></li>
+    <li><span class="n">02</span><div><b id="step2Title">Hear it</b><p id="step2Text">A 30-second version, the history, and the details worth stepping closer for.</p></div></li>
+    <li><span class="n">03</span><div><b id="step3Title">Ask anything</b><p id="step3Text">Follow-ups about the artist, the symbols, the century, the phrase on the sign.</p></div></li>
+  </ol>
+</main>
+
+<!-- ============================ RESULT ============================ -->
+<main class="wrap" id="resultView" hidden>
+  <div class="dishHead">
+    <button class="thumbBtn" id="thumbBtn" type="button" aria-label="View photo" data-i18n-attr="aria-label:res.viewPhoto">
+      <img id="resThumb" alt="">
+    </button>
+    <div class="dhText">
+      <h2 id="resTitle">…</h2>
+      <p class="meta" id="resMeta"></p>
+    </div>
+    <button class="btn ghost tiny" id="newBtn" type="button" data-i18n="res.new">New</button>
+  </div>
+
+  <div class="tabs" id="tabs" role="tablist">
+    <button type="button" role="tab" data-tab="a" id="tabA" aria-selected="true">Story</button>
+    <button type="button" role="tab" data-tab="ask" id="tabAsk" aria-selected="false" data-i18n="tab.ask">Ask</button>
+  </div>
+
+  <section class="pane card" id="paneA">
+    <div class="paneTop">
+      <span class="legend" id="legendA"></span>
+      <button class="btn ghost tiny" id="listenBtn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l4 3.5v-11L7 10z"/><path d="M15.5 9.2a3.6 3.6 0 0 1 0 5.6M18 7a7 7 0 0 1 0 10"/></svg>
+        <span data-i18n="listen.btn">Listen</span>
+      </button>
+      <button class="btn ghost tiny" id="copyA" type="button" data-i18n="copy.btn">Copy</button>
+    </div>
+    <div class="md" id="bodyA"></div>
+  </section>
+
+  <section class="pane card ask" id="paneAsk" hidden>
+    <div class="askLog" id="askLog" aria-live="polite"></div>
+    <div id="askChips"></div>
+    <form class="composer" id="askForm">
+      <textarea id="askInput" rows="1" placeholder="Ask about this…" aria-label="Your question" data-i18n-attr="aria-label:ask.aria"></textarea>
+      <button class="btn primary" id="askSend" type="submit" data-i18n="ask.send">Ask</button>
+    </form>
+  </section>
+
+  <div class="errBar" id="errBar" hidden>
+    <span id="errMsg"></span>
+    <button class="btn ghost tiny" id="retryBtn" type="button" data-i18n="err.retry">Retry</button>
+  </div>
+</main>
+
+<footer class="foot" id="foot">
+  <div class="footIcons">
+    <button class="footIcon" id="footShare" type="button" data-i18n-attr="aria-label:foot.share;title:foot.share" aria-label="Share" title="Share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
+    <button class="footIcon" id="contactBtn" data-contact-open type="button" data-i18n-attr="aria-label:foot.contact;title:foot.contact" aria-label="Contact" title="Contact"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg></button>
+    <a class="footIcon" href="https://github.com/jctansg" target="_blank" rel="noopener" data-i18n-attr="aria-label:foot.gh;title:foot.gh" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55v-2.17c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.75 2.69 1.25 3.34.95.11-.74.4-1.25.72-1.53-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a>
+  </div>
+</footer>
+
+<!-- ============================ PLAYER ============================ -->
+<div class="player" id="player" hidden>
+  <button class="playBtn" id="playPause" type="button" aria-label="Pause reading" data-i18n-attr="aria-label:player.pauseAria">
+    <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>
+  </button>
+  <div class="ptext">
+    <b id="pTitle" data-i18n="player.reading">Reading</b>
+    <small id="pState" data-i18n="player.speaking">Speaking with your browser voice</small>
+  </div>
+  <button class="rateBtn" id="rateBtn" type="button" data-i18n-attr="title:player.rateTitle" title="Reading speed">1×</button>
+  <button class="iconBtn" id="stopBtn" type="button" aria-label="Stop reading" data-i18n-attr="aria-label:player.stopAria">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+  </button>
+</div>
+
+<!-- ============================ SETTINGS ============================ -->
+<div class="sheet" id="settingsSheet" hidden>
+  <div class="sheetBackdrop" data-close-settings></div>
+  <form class="sheetPanel" id="settingsForm" novalidate aria-labelledby="settingsTitle">
+    <div class="sheetHead">
+      <div>
+        <h2 id="settingsTitle" data-i18n="settings.title">AI settings</h2>
+        <p data-i18n="settings.sub">Any OpenAI-compatible chat completions API with image support: OpenAI, OpenRouter, Groq, LM Studio, Ollama, vLLM…</p>
+      </div>
+      <button class="closeBtn" type="button" data-close-settings aria-label="Close settings" data-i18n-attr="aria-label:settings.closeAria">✕</button>
+    </div>
+
+    <div class="field" style="margin-top:0">
+      <label for="cfgUrl"><span data-i18n="settings.url">Base URL</span> <span data-i18n="settings.urlNote">https://…</span></label>
+      <input class="input" id="cfgUrl" type="url" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1">
+      <p class="hintLine"><span data-i18n="settings.resolved">Resolved endpoint:</span> <code id="cfgResolved">—</code></p>
+    </div>
+
+    <div class="field">
+      <label for="cfgKey"><span data-i18n="settings.key">API key</span> <span data-i18n="settings.keyNote">stored in this browser</span></label>
+      <div class="keyRow">
+        <input class="input" id="cfgKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-…">
+        <button class="btn ghost tiny" id="toggleKey" type="button" data-i18n="settings.show">Show</button>
+      </div>
+      <p class="hintLine" data-i18n="settings.keyHint">Leave blank for local servers that need no auth.</p>
+    </div>
+
+    <div class="field">
+      <label for="cfgModel"><span data-i18n="settings.model">Model</span> <span data-i18n="settings.modelNote">exact id, must accept images</span></label>
+      <div class="keyRow">
+        <input class="input" id="cfgModel" type="text" autocomplete="off" spellcheck="false" placeholder="gpt-4o-mini">
+        <button class="btn ghost tiny" id="fetchModels" type="button" data-i18n="settings.list">List</button>
+      </div>
+      <div class="modelChips" id="modelChips" hidden></div>
+    </div>
+
+    <div class="field">
+      <label for="cfgTemp"><span data-i18n="settings.temp">Temperature</span> <span data-i18n="settings.tempNote">steadier ← → more creative</span></label>
+      <div class="keyRow" style="align-items:center">
+        <input id="cfgTemp" type="range" min="0" max="1.2" step="0.05" value="0.4" style="flex:1 1 auto;accent-color:var(--accent);height:24px">
+        <span id="cfgTempVal" style="font-family:var(--mono);font-size:11px;color:var(--ink-2);min-width:34px;text-align:right">0.40</span>
+      </div>
+    </div>
+
+    <div class="toggleRow">
+      <div class="tl">
+        <label for="cfgVision" data-i18n="settings.vision">Send photos to the model</label>
+        <p data-i18n="settings.visionDesc">This app needs a vision model. Turn off only to test text-only endpoints.</p>
+      </div>
+      <input type="checkbox" class="switch" id="cfgVision">
+    </div>
+
+    <div class="sheetFoot">
+      <button class="btn ghost" id="testConn" type="button" data-i18n="settings.test">Test connection</button>
+      <button class="btn primary" type="submit" data-i18n="settings.save">Save settings</button>
+      <div class="testResult" id="testResult"></div>
+    </div>
+
+    <p class="privacy" data-i18n-html="settings.privacy"><b>Privacy:</b> this page has no backend. Your key, photo, location and results stay in this browser's localStorage, and requests go only to the endpoint you enter. Speech is synthesized locally by your browser — the text is never sent to a speech service.</p>
+  </form>
+</div>
+
+<div class="lightbox" id="lightbox" hidden>
+  <button class="closeBtn" id="lightboxClose" type="button" aria-label="Close photo" data-i18n-attr="aria-label:lightbox.close">✕</button>
+  <img id="lightboxImg" alt="Photo" data-i18n-attr="alt:lightbox.imgAlt">
+</div>
+
+<input type="file" id="fileInput" accept="image/*" hidden>
+<input type="file" id="camInput" accept="image/*" capture="environment" hidden>
+
+<script type="module" src="app.js"></script>
+<script>
+  // Register the service worker so the app shell and fonts are cached
+  // and the page keeps working without an internet connection. AI calls
+  // still go straight to the user's own endpoint.
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    });
+  }
+</script>
+
+<!-- ============================ CONTACT ============================ -->
+<div class="sheet" id="contactSheet" hidden>
+  <div class="sheetBackdrop" data-close-contact></div>
+  <div class="sheetPanel contactPanel" role="dialog" aria-modal="true" aria-labelledby="contactTitle">
+    <div class="sheetHead">
+      <h2 id="contactTitle" data-i18n="contact.title">Contact</h2>
+      <button class="closeBtn" type="button" data-close-contact aria-label="Close" title="Close">✕</button>
+    </div>
+    <form id="contactForm" novalidate>
+      <label class="cField"><span data-i18n="contact.name">Name</span>
+        <input class="input" id="cfName" name="name" type="text" required maxlength="100" autocomplete="name">
+      </label>
+      <label class="cField"><span data-i18n="contact.email">Email</span>
+        <input class="input" id="cfEmail" name="email" type="email" required maxlength="200" autocomplete="email">
+      </label>
+      <label class="cField"><span data-i18n="contact.message">Message</span>
+        <textarea class="input" id="cfMessage" name="message" rows="5" required minlength="10" maxlength="5000"></textarea>
+      </label>
+      <input class="hp" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+      <button class="btn primary cSend" id="cfSend" type="submit"><span data-i18n="contact.send">Send</span></button>
+      <p class="cStatus" id="contactStatus" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+</body>
+</html>
