@@ -48,13 +48,18 @@ const MODES = { identify:1, translate:1 };
 
 const DEFAULT_CFG = { baseUrl:'', apiKey:'', model:'', temperature:0.4, vision:true };
 
+// Default "Explain in" choice follows the page's UI language (vn.html maps
+// to the picker's vi id); only used when nothing is saved or picked yet.
+const UI_LANG_ID = ((document.documentElement.lang||'en').slice(0,2).toLowerCase() === 'vn') ? 'vi' : (document.documentElement.lang||'en').slice(0,2).toLowerCase();
+const DEFAULT_REPLY_LANG = LANGS.some(l => l.id === UI_LANG_ID) ? UI_LANG_ID : 'en';
+
 const S = {
   cfg: Object.assign({}, DEFAULT_CFG),
   theme:'light',
   mode:'identify',
   photo:'',
   hint:'',
-  lang:'en',
+  lang:DEFAULT_REPLY_LANG,
   rate:1,
   voiceURI:'',
   geo:null,
@@ -92,7 +97,7 @@ function save(){
   try {
     localStorage.setItem(LS_KEY, JSON.stringify({
       cfg:S.cfg, theme:S.theme, mode:S.mode, photo:S.photo, hint:S.hint,
-      lang:S.lang, rate:S.rate, voiceURI:S.voiceURI, geo:S.geo, autoSpeak:S.autoSpeak,
+      rate:S.rate, voiceURI:S.voiceURI, geo:S.geo, autoSpeak:S.autoSpeak,
       title:S.title, a:S.a, ask:S.ask
     }));
   } catch(err) { /* quota */ }
@@ -109,7 +114,8 @@ function load(){
   S.mode = d.mode === 'translate' ? 'translate' : 'identify';
   S.photo = typeof d.photo === 'string' ? d.photo : '';
   S.hint = typeof d.hint === 'string' ? d.hint : '';
-  S.lang = LANGS.some(l => l.id === d.lang) ? d.lang : 'en';
+  // Reply + TTS language always follow the page's UI language — there is
+  // no separate picker, so nothing language-related is persisted.
   S.rate = [0.9, 1, 1.15, 1.3].indexOf(Number(d.rate)) >= 0 ? Number(d.rate) : 1; // whitelist known rates
   S.voiceURI = typeof d.voiceURI === 'string' ? d.voiceURI : '';
   // Coords persist so follow-up questions keep place context after reload.
@@ -253,23 +259,23 @@ function identifySystem(){
     '',
     'Identify what is actually visible. If you are unsure, give the most likely identification and the single detail that would confirm it — never invent an artist, date or attribution.',
     '',
-    'Reply in plain markdown in exactly this shape (no code blocks, no tables):',
+    'Reply in plain markdown in this shape (no code blocks, no tables). Write EVERY heading and bold lead-in in ' + langMeta().name + ' — the English labels below describe structure only, never copy them:',
     '',
     '# <what it is>',
     '',
-    '**Where / what:** one line — type, period or style, and the likely place.',
-    '**In 30 seconds:** 2–3 sentences a person can listen to while walking past.',
+    '**<one line — type, period or style, and the likely place>**',
+    '**<the 30-second version — 2–3 sentences a person can listen to while walking past>**',
     '',
-    '## The background',
+    '## <the background>',
     '- 3–5 bullets: who made it or what it marks, when, why it matters locally or culturally, and one story that sticks.',
     '',
-    '## What to spot up close',
+    '## <what to spot up close>',
     '- 3–5 bullets: specific details — materials, symbols, brushwork, damage, dates, inscriptions, joins — that reward stepping nearer.',
     '',
-    '## Read the details',
+    '## <read the details>',
     '- Only if text is visible: quote it, translate it, and explain it. Otherwise leave this section out.',
     '',
-    '## If I\'m wrong',
+    '## <if I\'m wrong>',
     'One line, only if genuinely uncertain: what would confirm the identification.',
     '',
     'Rules:',
@@ -288,22 +294,22 @@ function translateSystem(){
     'You are Sights AI, reading signs, plaques, wall labels and menus for a traveller who cannot read them.',
     'You get a photo of text, the language they want, and sometimes a place hint or coordinates.',
     '',
-    'Reply in plain markdown in exactly this shape (no code blocks, no tables):',
+    'Reply in plain markdown in this shape (no code blocks, no tables). Write EVERY heading and bold lead-in in ' + langMeta().name + ' — the English labels below describe structure only, never copy them:',
     '',
     '# <what this text is: museum wall label / street sign / menu page / plaque / notice>',
     '',
-    '**The gist:** one sentence saying what it tells you.',
+    '**<the gist — one sentence saying what it tells you>**',
     '',
-    '## Translation',
+    '## <translation>',
     'The full visible text, translated faithfully in reading order. Keep headings and list structure: use "- " bullets for list items and keep line breaks where they matter. Keep proper names and dish names with the original in brackets.',
     '',
-    '## Names & numbers',
+    '## <names & numbers>',
     '- 2–5 bullets explaining dates, people, units, opening hours, prices or abbreviations that need context.',
     '',
-    '## Read between the lines',
+    '## <read between the lines>',
     '- 2–4 bullets: tone and formality, what a local would understand that a literal translation misses, any warning, and what the label is quietly telling you to do.',
     '',
-    '## If the text is cut off',
+    '## <if the text is cut off>',
     'One line: what is missing and which part to photograph next. Leave out if the text is complete.',
     '',
     'Rules:',
@@ -444,48 +450,350 @@ function mdToHtml(text){
 /* ------------------------------------------------------------------ *
  * Text cleanup for speech
  * ------------------------------------------------------------------ */
+// Per-language speech profile: which voices to prefer, and how written text
+// should be pronounced. "prefer" patterns are ranked (best first) against the
+// voice name; "avoid" filters the novelty voices some platforms expose
+// (Albert, Bubbles, Zarvox …) that sound comic or robotic.
+const SPEECH_DEFAULTS = {
+  maxChunk: 340,
+  join: ' ',
+  paragraphEnd: '. ',
+  headingEnd: '.',
+  dimension: 'by',
+  pitch: 1,
+  terminators: '.!?…',
+  clauseChars: ',;:',
+  dash: ', ',
+  slash: ', ',
+  plusMinus: 'plus or minus',
+  degree: 'degrees',
+  celsius: 'Celsius',
+  fahrenheit: 'Fahrenheit',
+  percent: 'percent',
+  amp: 'and',
+  arrow: 'becomes',
+  approx: 'about',
+  units: { km:'kilometres', cm:'centimetres', mm:'millimetres', kg:'kilograms', g:'grams', m:'metres' },
+  abbr: [
+    [/\be\.g\./gi, 'for example'],
+    [/\bi\.e\./gi, 'that is'],
+    [/\betc\./gi, 'and so on'],
+    [/\bvs\./gi, 'versus'],
+    [/\bca\./gi, 'about']
+  ]
+};
+
+const VOICE_PROFILES = (function(){
+  const NOVELTY = /\b(albert|bad news|bahh|bells|boing|bubbles|cellos|wobble|zarvox|trinoids|jester|organ|superstar|hysterical|deranged|whisper|good news|pipe organ|grandma|grandpa|rocko|shelley|sandy|flo|eddy|reed|junior|ralph|kathy|fred)\b|\bcompact\b|\beloquence\b/i;
+  const make = (prefer, over) => Object.assign({}, SPEECH_DEFAULTS, { prefer: prefer, avoid: NOVELTY }, over || {});
+  return {
+    en: make([
+      /microsoft (aria|jenny|emma|ava|andrew|brian|guy|sonia|libby|natasha|ryan).*natural/i,
+      /^google (us english|uk english)/i,
+      /\b(samantha|ava|allison|serena|daniel|karen|moira|tessa|nicky)\b/i,
+      /microsoft (zira|david|mark|hazel)/i,
+      /\balex\b/i
+    ]),
+    es: make([
+      /microsoft (elvira|alvaro|paulina|jorge|lucia|estrella|dalia|lorenzo|ximo|triana).*natural/i,
+      /^google español/i,
+      /\b(m[oó]nica|paulina|jorge|marisol|diego|ang[eé]lica|juan|carlos)\b/i,
+      /microsoft (helena|sabina|pablo|raul)/i
+    ], {
+      percent: 'por ciento', dimension: 'por', degree: 'grados', celsius: 'Celsius', plusMinus: 'más o menos',
+      amp: 'y', arrow: 'se convierte en', approx: 'aproximadamente',
+      units: { km:'kilómetros', cm:'centímetros', mm:'milímetros', kg:'kilogramos', g:'gramos', m:'metros' },
+      abbr: [[/\bp\. ej\./gi, 'por ejemplo'], [/\betc\./gi, 'etcétera']]
+    }),
+    fr: make([
+      /microsoft (denise|henri|jacqueline|yvette|vivienne|remy|alain|celeste|jerome|brigitte|florian).*natural/i,
+      /^google français/i,
+      /\b(thomas|am[eé]lie|audrey|virginie|marie|aur[eé]lie|julie|chantal)\b/i,
+      /microsoft (hortense|paul|caroline)/i
+    ], {
+      percent: 'pour cent', dimension: 'par', degree: 'degrés', plusMinus: 'plus ou moins',
+      amp: 'et', arrow: 'devient', approx: 'environ',
+      units: { km:'kilomètres', cm:'centimètres', mm:'millimètres', kg:'kilogrammes', g:'grammes', m:'mètres' },
+      abbr: [[/\bp\. ex\./gi, 'par exemple'], [/\bc\.-à-d\./gi, "c'est-à-dire"], [/\betc\./gi, 'et cetera']]
+    }),
+    de: make([
+      /microsoft (katja|conrad|amala|killian|seraphina|florian|ingrid|jonas|tanja|klaus|louisa).*natural/i,
+      /^google deutsch/i,
+      /\b(anna|petra|markus|viktor|yannick|helena|steffi)\b/i,
+      /microsoft (hedda|stefan|michael|karsten)/i
+    ], {
+      percent: 'Prozent', dimension: 'mal', degree: 'Grad', plusMinus: 'plus minus',
+      amp: 'und', arrow: 'wird zu', approx: 'etwa',
+      units: { km:'Kilometer', cm:'Zentimeter', mm:'Millimeter', kg:'Kilogramm', g:'Gramm', m:'Meter' },
+      abbr: [[/\bz\. B\./gi, 'zum Beispiel'], [/\bbzw\./gi, 'beziehungsweise'], [/\busw\./gi, 'und so weiter'], [/\bca\./gi, 'etwa']]
+    }),
+    it: make([
+      /microsoft (elsa|diego|isabella|gianni|imelda|benigno|calimero|federica).*natural/i,
+      /^google italiano/i,
+      /\b(alice|luca|paola|roberto|federica|elisa)\b/i,
+      /microsoft (cosimo|palmira)/i
+    ], {
+      percent: 'per cento', dimension: 'per', degree: 'gradi', plusMinus: 'più o meno',
+      amp: 'e', arrow: 'diventa', approx: 'circa',
+      units: { km:'chilometri', cm:'centimetri', mm:'millimetri', kg:'chilogrammi', g:'grammi', m:'metri' },
+      abbr: [[/\bes\./gi, 'per esempio'], [/\becc\./gi, 'eccetera']]
+    }),
+    pt: make([
+      /microsoft (francisca|antonio|antónio|duarte|fernanda|beatriz|donato|elza).*natural/i,
+      /^google português/i,
+      /\b(luciana|joana|felipe|ricardo|maria|ines|in[eê]s)\b/i,
+      /microsoft (heloisa|daniel)/i
+    ], {
+      percent: 'por cento', dimension: 'por', degree: 'graus', plusMinus: 'mais ou menos',
+      amp: 'e', arrow: 'vira', approx: 'aproximadamente',
+      units: { km:'quilômetros', cm:'centímetros', mm:'milímetros', kg:'quilogramas', g:'gramas', m:'metros' },
+      abbr: [[/\bp\. ex\./gi, 'por exemplo'], [/\betc\./gi, 'etcétera']]
+    }),
+    ru: make([
+      /microsoft (svetlana|dmitry|dariya|evgeny).*natural/i,
+      /^google русский/i,
+      /\b(milena|yuri|katya|alyona|oksana)\b/i,
+      /microsoft (irina|pavel)/i
+    ], {
+      percent: 'процентов', dimension: 'на', degree: 'градусов', celsius: 'по Цельсию', plusMinus: 'плюс-минус',
+      amp: 'и', arrow: 'становится', approx: 'примерно',
+      units: { km:'километров', cm:'сантиметров', mm:'миллиметров', kg:'килограммов', g:'граммов', m:'метров' },
+      abbr: [[/\bт\. е\./gi, 'то есть'], [/\bнапр\./gi, 'например']]
+    }),
+    zh: make([
+      /microsoft (xiaoxiao|xiaoyi|yunxi|yunjian|yunyang|xiaohan|xiaomo).*natural/i,
+      /^google (普通话|國語)/i,
+      /\b(tingting|ting-ting|meijia|mei-jia|sinji|yu-shu|li-mu|huihui|yaoyao)\b/i
+    ], {
+      maxChunk: 150, join: '', paragraphEnd: '。', headingEnd: '。', dimension: '乘',
+      terminators: '。！？…',
+      clauseChars: '、，；：,;:', dash: '，', slash: '，',
+      plusMinus: '正负', degree: '度', celsius: '摄氏度', percent: '', amp: '和',
+      arrow: '变成', approx: '大约',
+      units: { km:'公里', cm:'厘米', mm:'毫米', kg:'公斤', g:'克', m:'米' },
+      abbr: [[/(\d+)\s*%/g, '百分之$1']]
+    }),
+    ja: make([
+      /microsoft (nanami|keita|ayumi|daichi|mayu|naoki|shiori).*natural/i,
+      /^google 日本語/i,
+      /\b(kyoko|otoya|o-ren|hattori|haruka|ayumi)\b/i
+    ], {
+      maxChunk: 150, join: '', paragraphEnd: '。', headingEnd: '。', dimension: 'かける',
+      terminators: '。！？…',
+      clauseChars: '、，；：,;:', dash: '、', slash: '、',
+      plusMinus: 'プラスマイナス', degree: '度', celsius: '摂氏',
+      amp: 'と', arrow: 'になる', approx: 'およそ',
+      units: { km:'キロメートル', cm:'センチメートル', mm:'ミリメートル', kg:'キログラム', g:'グラム', m:'メートル' }
+    }),
+    ko: make([
+      /microsoft (sunhi|injoon|jimin|seoyeon|bongjin|yuna|gookmin).*natural/i,
+      /^google 한국/i,
+      /\b(yuna|sora|narae|jin-ho|jimin)\b/i
+    ], {
+      maxChunk: 220, percent: '퍼센트', dimension: '곱하기', degree: '도', celsius: '섭씨',
+      plusMinus: '플러스 마이너스', amp: '그리고', arrow: '가 된다', approx: '약',
+      units: { km:'킬로미터', cm:'센티미터', mm:'밀리미터', kg:'킬로그램', g:'그램', m:'미터' }
+    }),
+    ar: make([
+      /microsoft (hamed|amany|salma|shakir|zariyah|naayf).*natural/i,
+      /^google العربية/i,
+      /\b(maged|tarik|hoda|naayf)\b/i
+    ], {
+      terminators: '.!?؟…', clauseChars: ',;:،؛', dash: '، ', paragraphEnd: '. ',
+      percent: 'بالمئة', dimension: 'في', degree: 'درجات', celsius: 'مئوية', fahrenheit: 'فهرنهايت',
+      plusMinus: 'زائد أو ناقص', amp: 'و', arrow: 'يصبح', approx: 'حوالي',
+      units: { km:'كيلومترات', cm:'سنتيمترات', mm:'مليمترات', kg:'كيلوغرامات', g:'غرامات', m:'أمتار' },
+      abbr: [[/إلخ\./g, 'إلى آخره']]
+    }),
+    hi: make([
+      /microsoft (swara|madhur|aarav|ananya|kavya|rehaan).*natural/i,
+      /^google हिन्दी/i,
+      /\b(lekha|veena|ravi|kalpana)\b/i
+    ], {
+      terminators: '.!?।…', percent: 'प्रतिशत', dimension: 'गुणा', degree: 'डिग्री', celsius: 'सेल्सियस',
+      plusMinus: 'प्लस माइनस', amp: 'और', arrow: 'बन जाता है', approx: 'लगभग',
+      units: { km:'किलोमीटर', cm:'सेंटीमीटर', mm:'मिलीमीटर', kg:'किलोग्राम', g:'ग्राम', m:'मीटर' },
+      abbr: [[/उदा\./g, 'उदाहरण के लिए']]
+    }),
+    id: make([
+      /microsoft (gadis|ardi|andika).*natural/i,
+      /^google bahasa indonesia/i,
+      /\b(damayanti|andika|gadis)\b/i
+    ], {
+      percent: 'persen', dimension: 'kali', degree: 'derajat', plusMinus: 'plus minus',
+      amp: 'dan', arrow: 'menjadi', approx: 'sekitar',
+      units: { km:'kilometer', cm:'sentimeter', mm:'milimeter', kg:'kilogram', g:'gram', m:'meter' },
+      abbr: [[/\bmis\./gi, 'misalnya'], [/\bdll\./gi, 'dan lain-lain']]
+    }),
+    th: make([
+      /microsoft (premwadee|niwat|achara|somsak).*natural/i,
+      /^google ไทย/i,
+      /\b(kanya|narisa|phoom)\b/i
+    ], {
+      maxChunk: 200, percent: 'เปอร์เซ็นต์', dimension: 'คูณ', degree: 'องศา', celsius: 'เซลเซียส',
+      plusMinus: 'บวกหรือลบ', amp: 'และ', arrow: 'กลายเป็น', approx: 'ประมาณ'
+    }),
+    vi: make([
+      /microsoft (hoaimy|namminh|linh).*natural/i,
+      /^google tiếng việt/i,
+      /\b(linh|mai|vietanh|leminh)\b/i
+    ], {
+      percent: 'phần trăm', dimension: 'nhân', degree: 'độ', celsius: 'Celsius', plusMinus: 'cộng trừ',
+      amp: 'và', arrow: 'trở thành', approx: 'khoảng',
+      units: { km:'ki-lô-mét', cm:'xen-ti-mét', mm:'mi-li-mét', kg:'ki-lô-gam', g:'gam', m:'mét' },
+      abbr: [[/\bv\.v\./gi, 'vân vân']]
+    }),
+    tr: make([
+      /microsoft (emel|ahmet|filiz).*natural/i,
+      /^google türkçe/i,
+      /\b(yelda|tolga|filiz|kerem)\b/i
+    ], {
+      percent: '', dimension: 'çarpı', degree: 'derece', celsius: 'santigrat', plusMinus: 'artı eksi',
+      amp: 've', arrow: 'olur', approx: 'yaklaşık',
+      units: { km:'kilometre', cm:'santimetre', mm:'milimetre', kg:'kilogram', g:'gram', m:'metre' },
+      abbr: [[/%\s*(\d+)/g, 'yüzde $1'], [/(\d+)\s*%/g, 'yüzde $1'], [/\bvb\./gi, 've benzeri']]
+    })
+  };
+})();
+
+function speechProfile(){ return VOICE_PROFILES[S.lang] || VOICE_PROFILES.en; }
+
+// Strip markdown, then normalise the things a voice reads literally
+// (symbols, units, abbreviations, bracketed asides) using the reply
+// language's own conventions.
 function speechText(md){
-  return String(md || '')
+  const prof = speechProfile();
+  let s = String(md || '')
     .replace(/\r/g, '')
-    .replace(/^#{1,6}\s*(.+)$/gm, '$1. ')
+    .replace(/^#{1,6}\s*(.+?)\s*$/gm, '$1' + prof.headingEnd)
     .replace(/^\s*[-*•]\s+/gm, '')
     .replace(/^\s*\d{1,2}[.)]\s+/gm, '')
+    .replace(/^>\s?/gm, '')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/\s\/\s/g, ', ')
-    .replace(/[*_#>`]/g, '')
-    .replace(/\s+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .replace(/[*_#>`]/g, '');
+
+  // Bracketed asides: keep the words, replace the opening bracket with a
+  // short pause instead of reading "open bracket … close bracket".
+  s = s.replace(/\(([^()]{1,80})\)/g, prof.dash + '$1');
+  s = s.replace(/（([^（）]{1,80})）/g, prof.dash + '$1');
+  s = s.replace(/\(|\)|（|）/g, '');
+  s = s.replace(/(^|[.!?…。！？]\s*)[,，、]\s*/g, '$1');
+  s = s.replace(/\s*[–—]\s*/g, prof.dash).replace(/\s*\/\s*/g, prof.slash);
+  if(prof.dimension){
+    const pad = prof.join === '' ? '' : ' ';
+    s = s.replace(/(\d)\s*[x×]\s*(\d)/gi, '$1' + pad + prof.dimension + pad + '$2');
+  }
+
+  if(prof.plusMinus) s = s.replace(/±\s*/g, prof.plusMinus + ' ');
+  s = s.replace(/(\d)\s*°\s*C\b/g, '$1 ' + prof.degree + ' ' + prof.celsius);
+  s = s.replace(/(\d)\s*°\s*F\b/g, '$1 ' + prof.degree + ' ' + prof.fahrenheit);
+  s = s.replace(/°/g, prof.degree);
+  if(prof.units){
+    s = s.replace(/(\d)\s?(km|cm|mm|kg|g|m)\b/gi, (m, d, u) => {
+      const word = prof.units[u.toLowerCase()];
+      return word ? d + ' ' + word : m;
+    });
+  }
+  if(prof.percent) s = s.replace(/(\d)\s*%/g, '$1 ' + prof.percent).replace(/%/g, prof.percent);
+  if(prof.amp) s = s.replace(/\s*&\s*/g, ' ' + prof.amp + ' ');
+  s = s.replace(/→/g, prof.arrow).replace(/≈\s*/g, prof.approx + ' ');
+  for(const pair of (prof.abbr || [])) s = s.replace(pair[0], pair[1]);
+
+  // Paragraphs become sentence breaks so the chunker pauses where the
+  // writer meant to pause; single newlines (list items) become joins.
+  s = s.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n');
+  s = s.replace(/([.!?…。！？؟।])\s*\n{2,}\s*/g, '$1 ');
+  s = s.replace(/\n{2,}/g, prof.paragraphEnd);
+  s = s.replace(/\n+/g, prof.join === '' ? '' : ' ');
+  // Tidy the joins: no stray spaces before punctuation, no ", ." pairs.
+  s = s.replace(/\s+([,.;:!?،؛؟।，。、；：])/g, '$1').replace(/([,;:،؛])\s*([.!?…。！？؟])/g, '$2');
+  return s.replace(/[ \t]{2,}/g, ' ').replace(/\s+$/,'').trim();
 }
 
-// speechSynthesis stalls on very long utterances — strip markdown and
-// chunk by sentence (~200 chars) so each chunk gets its own utterance.
-function chunkForSpeech(text, max){
-  max = max || 200;
-  const clean = text.replace(/\s+/g, ' ').trim();
+// Sentence splitting follows the language's own terminators (。？！ for CJK,
+// ؟ for Arabic, । for Hindi) instead of assuming ASCII.
+function splitSentences(text, prof){
+  const src = String(text);
+  const marks = prof.terminators;
+  const spaced = prof.join !== '';
+  const out = [];
+  let start = 0;
+  for(let i = 0; i < src.length; i++){
+    if(marks.indexOf(src.charAt(i)) < 0) continue;
+    // "1.5" is a decimal, not the end of a sentence.
+    if(src.charAt(i) === '.' && /[0-9]/.test(src.charAt(i + 1) || '')) continue;
+    // Latin scripts only break at a terminator followed by whitespace/end;
+    // CJK and Thai run sentences together, so any terminator breaks there.
+    if(spaced && i + 1 < src.length && !/\s/.test(src.charAt(i + 1))) continue;
+    let end = i + 1;
+    while(end < src.length && /\s/.test(src.charAt(end))) end++;
+    out.push(src.slice(start, end));
+    start = end;
+    i = end - 1;
+  }
+  if(start < src.length) out.push(src.slice(start));
+  return out;
+}
+
+// One over-long sentence is cut at the last clause mark before the limit, so
+// the voice pauses at a comma rather than mid-phrase.
+function splitLongSentence(sentence, max, prof){
+  const pieces = [];
+  let rest = sentence;
+  while(rest.length > max){
+    const win = rest.slice(0, max);
+    let cut = -1;
+    for(let i = win.length - 1; i >= Math.floor(max * 0.5); i--){
+      if(prof.clauseChars.indexOf(win.charAt(i)) >= 0){ cut = i + 1; break; }
+    }
+    if(cut < 0 && prof.join === ' '){
+      const sp = win.lastIndexOf(' ');
+      cut = sp > max * 0.5 ? sp : max;
+    }
+    if(cut < 0) cut = max;
+    pieces.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if(rest) pieces.push(rest);
+  return pieces;
+}
+
+// speechSynthesis stalls on very long utterances — split into ~1 paragraph
+// ('maxChunk', language-tuned) so each chunk gets its own utterance and the
+// prosody resets only at a real paragraph or sentence boundary.
+function chunkForSpeech(text, prof){
+  prof = prof || speechProfile();
+  const max = prof.maxChunk || 340;
+  const join = prof.join === undefined ? ' ' : prof.join;
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
   if(!clean) return [];
-  const sentences = clean.match(/[^.!?。！？…]+[.!?。！？…]*\s*/g) || [clean];
   const chunks = [];
   let cur = '';
-  for(const s of sentences){
-    if((cur + s).length > max && cur.trim()){
-      chunks.push(cur.trim());
+  for(const raw of splitSentences(clean, prof)){
+    const s = raw.trim();
+    if(!s) continue;
+    if(cur && (cur.length + s.length) > max){
+      chunks.push(cur);
       cur = '';
     }
     if(s.length > max){
-      const words = s.split(/\s+/);
-      for(const w of words){
-        if((cur + ' ' + w).length > max && cur.trim()){ chunks.push(cur.trim()); cur = ''; }
-        cur += (cur ? ' ' : '') + w;
+      for(const piece of splitLongSentence(s, max, prof)){
+        if(cur && (cur.length + piece.length) > max){ chunks.push(cur); cur = ''; }
+        if(piece.length >= max * 0.9){
+          if(cur){ chunks.push(cur); cur = ''; }
+          chunks.push(piece);
+        } else {
+          cur = cur ? cur + join + piece : piece;
+        }
       }
-    } else {
-      cur += s;
+      continue;
     }
+    cur = cur ? cur + join + s : s;
   }
-  if(cur.trim()) chunks.push(cur.trim());
+  if(cur) chunks.push(cur);
   return chunks;
 }
 
@@ -495,17 +803,53 @@ function chunkForSpeech(text, max){
 const synth = ('speechSynthesis' in window) ? window.speechSynthesis : null;
 // Generation counter: stale onend/onerror callbacks from a cancelled or
 // superseded utterance check gen and bail instead of corrupting state.
-const TTS = { queue:[], i:0, speaking:false, paused:false, title:'', rate:1, langCode:'en-US', gen:0 };
+const TTS = { queue:[], i:0, speaking:false, paused:false, title:'', rate:1, pitch:1, voice:null, langCode:'en-US', gen:0 };
 let voices = [];
+
+// Rank the installed voices for the reply language: known-good neural voices
+// first, novelty/robotic ones filtered out, exact locale preferred.
+function voiceScore(v, prof, code){
+  const name = v.name || '';
+  if(prof.avoid && prof.avoid.test(name)) return -1;
+  let score = 0;
+  const prefer = prof.prefer || [];
+  for(let i = 0; i < prefer.length; i++){
+    if(prefer[i].test(name)) score = Math.max(score, 120 - i * 8);
+  }
+  if(!score){
+    if(/natural|neural|enhanced|premium/i.test(name)) score = 70;
+    else if(/^google/i.test(name)) score = 65;
+    else if(/siri/i.test(name)) score = 55;
+    else score = v.localService ? 40 : 30;
+  } else if(/natural|neural|enhanced|premium/i.test(name)){
+    score += 4;
+  }
+  if((v.lang || '').toLowerCase().replace('_', '-') === code) score += 6;
+  if(v.default) score += 3;
+  return score;
+}
+
+function rankedVoices(){
+  const code = (langMeta().code || 'en-US').toLowerCase();
+  const base = code.split('-')[0];
+  const prof = speechProfile();
+  const mine = (voices || []).filter(v => (v.lang || '').toLowerCase().replace('_', '-').indexOf(base) === 0);
+  const ranked = mine
+    .map(v => ({ v: v, score: voiceScore(v, prof, code) }))
+    .filter(x => x.score >= 0)
+    .sort((a, b) => b.score - a.score || String(a.v.name).localeCompare(String(b.v.name)))
+    .map(x => x.v);
+  if(ranked.length) return ranked;
+  // Every voice hit the avoid list — a rough voice beats silence.
+  return mine.slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+}
 
 // Voices load asynchronously in some browsers — the 'voiceschanged'
 // listener in wire() re-runs this once the list is populated.
 function refreshVoices(){
   if(!synth) return;
   voices = synth.getVoices() || [];
-  const code = langMeta().code;
-  const base = code.split('-')[0];
-  const mine = voices.filter(v => (v.lang || '').toLowerCase().indexOf(base) === 0);
+  const mine = rankedVoices();
   const select = $('#voicePick');
   if(!select) return;
 
@@ -523,16 +867,14 @@ function refreshVoices(){
 }
 
 function pickVoice(){
-  const code = langMeta().code;
-  const base = code.split('-')[0].toLowerCase();
+  const mine = rankedVoices();
+  // A saved voice only counts if it actually speaks the reply language —
+  // otherwise a stale en-US pick would read Chinese text in English.
   if(S.voiceURI){
-    const chosen = voices.find(v => v.voiceURI === S.voiceURI);
+    const chosen = mine.find(v => v.voiceURI === S.voiceURI);
     if(chosen) return chosen;
   }
-  const exact = voices.filter(v => (v.lang || '').toLowerCase() === code.toLowerCase());
-  if(exact.length) return exact[0];
-  const loose = voices.filter(v => (v.lang || '').toLowerCase().indexOf(base) === 0);
-  return loose[0] || null;
+  return mine[0] || null;
 }
 
 function showPlayer(on){
@@ -566,14 +908,16 @@ function stopSpeech(){
   if(!synth) return;
   TTS.gen += 1;
   TTS.queue = []; TTS.i = 0; TTS.speaking = false; TTS.paused = false;
+  TTS.voice = null; TTS.pitch = 1;
   try { synth.cancel(); } catch(err) {}
   showPlayer(false);
 }
 
 function speak(text, title){
   if(!synth){ toast(t('tts.noSupport')); return; }
+  const prof = speechProfile();
   const clean = speechText(text);
-  const chunks = chunkForSpeech(clean);
+  const chunks = chunkForSpeech(clean, prof);
   if(!chunks.length){ toast(t('tts.nothing')); return; }
 
   try { synth.cancel(); } catch(err) {}
@@ -581,6 +925,8 @@ function speak(text, title){
   TTS.queue = chunks; TTS.i = 0; TTS.speaking = true; TTS.paused = false;
   TTS.title = title || t('player.reading');
   TTS.rate = Number(S.rate) || 1;
+  TTS.pitch = prof.pitch || 1;
+  TTS.voice = pickVoice();
   TTS.langCode = langMeta().code;
   showPlayer(true);
   updatePlayer();
@@ -598,9 +944,13 @@ function speakNext(){
     return;
   }
   const u = new SpeechSynthesisUtterance(TTS.queue[TTS.i]);
-  u.lang = TTS.langCode;
+  // Speak the voice's own locale, not the generic language code: a mismatched
+  // en-US utterance on an en-GB voice mispronounces and can flip voices.
+  const v = TTS.voice || pickVoice();
+  u.lang = (v && v.lang) ? v.lang : TTS.langCode;
   u.rate = TTS.rate;
-  const v = pickVoice();
+  u.pitch = TTS.pitch;
+  u.volume = 1;
   if(v) u.voice = v;
   u.onend = () => {
     if(gen !== TTS.gen || !TTS.speaking || TTS.paused) return;
@@ -797,19 +1147,12 @@ function renderGeo(){
   }
 }
 
-function renderLang(){
-  const sel = $('#lang');
-  const keep = S.lang;
-  sel.innerHTML = LANGS.map(l => '<option value="' + l.id + '"' + (l.id === keep ? ' selected' : '') + '>' + esc(l.name) + '</option>').join('');
-  refreshVoices();
-}
-
 function renderSetup(){
   renderHeader();
   renderMode();
   renderPhoto();
   renderGeo();
-  renderLang();
+  refreshVoices();
   $('#hint').value = S.hint;
   $('#autoSpeak').checked = !!S.autoSpeak;
   $('#voiceRate').value = String(S.rate);
@@ -1160,11 +1503,6 @@ function wire(){
   });
 
   $('#hint').addEventListener('input', (e) => { S.hint = e.target.value; save(); });
-  $('#lang').addEventListener('change', (e) => {
-    S.lang = e.target.value;
-    save();
-    refreshVoices();
-  });
   $('#voiceRate').addEventListener('change', (e) => {
     S.rate = Number(e.target.value);
     TTS.rate = S.rate;
