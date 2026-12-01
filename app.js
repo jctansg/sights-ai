@@ -18,6 +18,10 @@ const AI_LANG_NAME={en:'English',zh:'Chinese',hi:'Hindi',es:'Spanish',fr:'French
 
 applyStaticI18n();
 
+/**
+ * App bootstrap: wraps everything in an IIFE so module-level helpers do not
+ * * leak into global scope; runs once when the module is evaluated.
+ */
 (function(){
 'use strict';
 
@@ -73,26 +77,59 @@ const S = {
   errorAt:''
 };
 
+/**
+ * querySelector shorthand scoped to document (or a given root).
+ * * @param {string} sel - CSS selector
+ * * @param {Element} [root] - search root, defaults to document
+ * * @returns {Element|null}
+ */
 const $ = (sel, root) => (root || document).querySelector(sel);
+/**
+ * querySelectorAll shorthand returning a plain Array.
+ * * @param {string} sel - CSS selector
+ * * @param {Element|Document} [root] - search root, defaults to document
+ * * @returns {Element[]}
+ */
 const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
 const LS_KEY = 'sights-ai';
 
+/**
+ * HTML-escape a value for safe interpolation into markup.
+ * * @param {*} s - value to escape (null/undefined become empty string)
+ * * @returns {string} escaped HTML-safe string
+ */
 function esc(s){
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
     { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]
   ));
 }
+/**
+ * LANGS entry matching the current "Explain in" choice, else the first entry.
+ * * @returns {object} the LANGS record
+ */
 function langMeta(){ return LANGS.find(l => l.id === S.lang) || LANGS[0]; }
+/**
+ * i18n key for the current mode, e.g. 'mode.identify.run'.
+ * * @param {string} k - key suffix under mode.<id>.*
+ * * @returns {string}
+ */
 function mk(k){ return 'mode.' + S.mode + '.' + k; }
 
-// The language the model must write its reply in — the "Explain in" choice,
-// resolved to an English language name for the prompt. Falls back to the UI
-// language name when the choice is unknown.
+/**
+ * The language the model must write its reply in — the "Explain in" choice,
+ * * resolved to an English language name for the prompt. Falls back to the UI
+ * * language name when the choice is unknown.
+ * * @returns {string} prompt instruction line
+ */
 const AI_REPLY_LANG = () => 'LANGUAGE: Always write your entire reply in ' + ((langMeta() && langMeta().en) || AI_LANG_NAME) + '.';
 
 /* ------------------------------------------------------------------ *
  * Persistence
  * ------------------------------------------------------------------ */
+/**
+ * Persist the whole app state to localStorage.
+ * * Side effect: writes LS_KEY; silently ignores quota/serialization errors.
+ */
 function save(){
   try {
     localStorage.setItem(LS_KEY, JSON.stringify({
@@ -102,6 +139,11 @@ function save(){
     }));
   } catch(err) { /* quota */ }
 }
+/**
+ * Restore state from localStorage, re-validating every field —
+ * * stored JSON can be stale, hand-edited, or from an older shape.
+ * * Side effect: mutates S.
+ */
 function load(){
   let raw = null;
   try { raw = localStorage.getItem(LS_KEY); } catch(err) { return; }
@@ -131,6 +173,11 @@ function load(){
  * ------------------------------------------------------------------ */
 // Accepts a bare host, host + /vN, or a full /chat/completions URL and
 // normalizes to the OpenAI chat-completions endpoint.
+/**
+ * Normalize a user-pasted base URL into a .../chat/completions endpoint.
+ * * @param {string} raw - configured baseUrl
+ * * @returns {string} absolute completions URL, '' for empty input
+ */
 function resolveEndpoint(raw){
   let u = String(raw || '').trim().replace(/\s+/g, '');
   if(!u) return '';
@@ -139,6 +186,11 @@ function resolveEndpoint(raw){
   if(/\/v\d+[a-z0-9]*$/i.test(u)) return u + '/chat/completions';
   return u + '/v1/chat/completions';
 }
+/**
+ * Build request headers for the chat-completions call.
+ * * @param {object} cfg - endpoint config (baseUrl/apiKey/model/...)
+ * * @returns {object} headers; includes Authorization only when apiKey is set
+ */
 function authHeaders(cfg){
   const h = { 'Content-Type':'application/json' };
   if(cfg.apiKey && cfg.apiKey.trim()) h.Authorization = 'Bearer ' + cfg.apiKey.trim();
@@ -146,14 +198,31 @@ function authHeaders(cfg){
 }
 // TypeError from fetch almost always means DNS/CORS/offline — surface a
 // friendlier message than the raw "Failed to fetch".
+/**
+ * Map a fetch/chat failure to a localized, user-friendly message.
+ * * @param {*} err - thrown error or HTTP error carrying .status/.message
+ * * @returns {string} translated error text
+ */
 function describeFetchError(err){
   if(err && err.name === 'AbortError') return t('err.stopped');
   if(err && err.status) return err.message;
   if(err instanceof TypeError) return t('err.unreachable');
   return (err && err.message) || t('err.generic');
 }
+/**
+ * Whether the endpoint config is complete enough to run a request.
+ * * @returns {boolean} true when baseUrl and model are both set
+ */
 function aiReady(){ return !!(S.cfg.baseUrl && S.cfg.model); }
 
+/**
+ * POST a chat-completions request, streaming SSE deltas via opts.onDelta.
+ * * Handles both SSE (event-stream) and plain-JSON responses — some gateways
+ * * * ignore stream:true. Throws localized Errors on HTTP/transport failure.
+ * * @param {Array} messages - OpenAI-style message list
+ * * @param {object} [opts] - { cfg, maxTokens, stream, signal, onDelta(txt) }
+ * * @returns {Promise<string>} full assistant reply text
+ */
 async function chat(messages, opts){
   opts = opts || {};
   const cfg = opts.cfg || S.cfg;
@@ -246,12 +315,22 @@ async function chat(messages, opts){
 /* ------------------------------------------------------------------ *
  * Prompts
  * ------------------------------------------------------------------ */
+/**
+ * Language directive appended to system prompts.
+ * * @param {boolean} target - true when translating (full text must be target lang)
+ * * @returns {string} instruction line for the prompt
+ */
 function languageInstruction(target){
   return target
     ? 'Write EVERYTHING in ' + langMeta().name + ', including the translation itself. Use ' + langMeta().name + ' only, apart from quoted original words.'
     : 'Write EVERYTHING in ' + langMeta().name + '. Keep proper names in their original form, with a short gloss where useful.';
 }
 
+/**
+ * System prompt for the identify mode: structured markdown outline the model
+ * * must follow, localized to the "Explain in" language.
+ * * @returns {string}
+ */
 function identifySystem(){
   return [
     'You are Sights AI, a warm, sharp observer-guide for travellers standing in front of something real: a painting, sculpture, artefact, building, monument, street sign or view.',
@@ -289,6 +368,10 @@ function identifySystem(){
   ].join('\n');
 }
 
+/**
+ * System prompt for the translate mode: OCR + faithful translation shape.
+ * * @returns {string}
+ */
 function translateSystem(){
   return [
     'You are Sights AI, reading signs, plaques, wall labels and menus for a traveller who cannot read them.',
@@ -321,6 +404,10 @@ function translateSystem(){
   ].join('\n');
 }
 
+/**
+ * System prompt for follow-up questions about an earlier result.
+ * * @returns {string}
+ */
 function askSystem(){
   return [
     'You are Sights AI, answering a follow-up about something you already identified or translated for this traveller.',
@@ -339,10 +426,18 @@ function askSystem(){
 /* ------------------------------------------------------------------ *
  * Message builders
  * ------------------------------------------------------------------ */
+/**
+ * Human-readable coordinates line for prompts ('not shared' when absent).
+ * * @returns {string}
+ */
 function geoText(){
   if(!S.geo) return 'not shared';
   return S.geo.lat.toFixed(5) + ', ' + S.geo.lon.toFixed(5) + (S.geo.acc ? ' (±' + Math.round(S.geo.acc) + ' m)' : '');
 }
+/**
+ * First-turn user prompt: mode, place hint, coordinates and output language.
+ * * @returns {string}
+ */
 function primaryText(){
   return [
     'MODE: ' + (S.mode === 'identify' ? 'identify what is in the photo' : 'read and translate the text in the photo'),
@@ -353,6 +448,12 @@ function primaryText(){
     S.mode === 'identify' ? 'Identify and explain it.' : 'Read the text, translate it into ' + langMeta().name + ', and explain it.'
   ].join('\n');
 }
+/**
+ * Wrap a text prompt into a user message, attaching the photo as an
+ * * image_url content part when vision is enabled.
+ * * @param {string} text - prompt text
+ * * @returns {object} OpenAI-style message { role, content }
+ */
 function withPhoto(text){
   if(!S.photo) return { role:'user', content:text };
   // Vision disabled: send text only but tell the model the photo exists so
@@ -361,12 +462,21 @@ function withPhoto(text){
   // OpenAI-style multimodal content parts; S.photo is a JPEG data URL.
   return { role:'user', content:[{ type:'text', text:text }, { type:'image_url', image_url:{ url:S.photo } }] };
 }
+/**
+ * Messages for the primary identify/translate run: mode system prompt + photo.
+ * * @returns {Array}
+ */
 function primaryMessages(){
   return [
     { role:'system', content: S.mode === 'identify' ? identifySystem() : translateSystem() },
     withPhoto(primaryText())
   ];
 }
+/**
+ * Context block replayed to the model before follow-up questions:
+ * * the earlier answer plus place/coords hints.
+ * * @returns {string}
+ */
 function contextText(){
   const parts = [];
   parts.push((S.mode === 'identify' ? 'EARLIER IDENTIFICATION:\n' : 'EARLIER TRANSLATION:\n') + S.a.trim());
@@ -374,6 +484,11 @@ function contextText(){
   if(S.geo) parts.push('COORDINATES: ' + geoText());
   return parts.join('\n\n');
 }
+/**
+ * Full message list for a follow-up question: ask system prompt, context
+ * * (with photo when available), then the stored user/bot turns.
+ * * @returns {Array}
+ */
 function askMessages(){
   const msgs = [
     { role:'system', content: askSystem() },
@@ -389,6 +504,12 @@ function askMessages(){
 /* ------------------------------------------------------------------ *
  * Markdown-lite
  * ------------------------------------------------------------------ */
+/**
+ * Inline markdown → HTML for one line of text (code, bold, italic).
+ * * Input is HTML-escaped first, so model output cannot inject markup.
+ * * @param {string} s - raw line text
+ * * @returns {string} HTML fragment
+ */
 function inlineMd(s){
   return esc(s)
     .replace(/`([^`]+)`/g, '<code>$1</code>')
@@ -396,6 +517,12 @@ function inlineMd(s){
     .replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>');
 }
 
+/**
+ * Markdown-lite → HTML: headings (h2–h5), unordered/ordered lists,
+ * * paragraphs. Anything unrecognized becomes paragraph text.
+ * * @param {string} text - model reply in markdown
+ * * @returns {string} HTML
+ */
 function mdToHtml(text){
   const src = String(text || '').replace(/\r/g, '').trim();
   if(!src) return '';
@@ -403,11 +530,13 @@ function mdToHtml(text){
   let para = [];
   let list = null;
 
+  /** Flush accumulated paragraph lines into one <p>, joined by <br>. */
   const flushPara = () => {
     if(!para.length) return;
     out.push('<p>' + para.map(inlineMd).join('<br>') + '</p>');
     para = [];
   };
+  /** Flush the open list into a <ul>/<ol>; type comes from the first item. */
   const flushList = () => {
     if(!list) return;
     out.push('<' + list.type + '>' + list.items.map(i => '<li>' + inlineMd(i) + '</li>').join('') + '</' + list.type + '>');
@@ -483,6 +612,12 @@ const SPEECH_DEFAULTS = {
   ]
 };
 
+/**
+ * Builds the per-language speech profile table once at load: merges
+ * * SPEECH_DEFAULTS with ranked voice preferences and per-language text
+ * * pronunciation rules (units, abbreviations, punctuation joins).
+ * * @returns {object} map of language id → speech profile
+ */
 const VOICE_PROFILES = (function(){
   const NOVELTY = /\b(albert|bad news|bahh|bells|boing|bubbles|cellos|wobble|zarvox|trinoids|jester|organ|superstar|hysterical|deranged|whisper|good news|pipe organ|grandma|grandpa|rocko|shelley|sandy|flo|eddy|reed|junior|ralph|kathy|fred)\b|\bcompact\b|\beloquence\b/i;
   const make = (prefer, over) => Object.assign({}, SPEECH_DEFAULTS, { prefer: prefer, avoid: NOVELTY }, over || {});
@@ -656,11 +791,21 @@ const VOICE_PROFILES = (function(){
   };
 })();
 
+/**
+ * Speech profile for the current "Explain in" language.
+ * * @returns {object} profile record (falls back to English)
+ */
 function speechProfile(){ return VOICE_PROFILES[S.lang] || VOICE_PROFILES.en; }
 
 // Strip markdown, then normalise the things a voice reads literally
 // (symbols, units, abbreviations, bracketed asides) using the reply
 // language's own conventions.
+/**
+ * Convert markdown reply text into speech-friendly plain text:
+ * * strips markup, expands units/abbreviations, fixes punctuation joins.
+ * * @param {string} md - markdown reply
+ * * @returns {string} normalized text for speechSynthesis
+ */
 function speechText(md){
   const prof = speechProfile();
   let s = String(md || '')
@@ -715,6 +860,15 @@ function speechText(md){
 
 // Sentence splitting follows the language's own terminators (。？！ for CJK,
 // ؟ for Arabic, । for Hindi) instead of assuming ASCII.
+/**
+ * Split text into sentences using the profile's own terminator set.
+ * * Latin scripts require whitespace after the terminator; CJK/Thai break
+ * * * on any terminator since their sentences run together. Decimals like
+ * * * "1.5" are not treated as sentence ends.
+ * * @param {string} text - normalized speech text
+ * * @param {object} prof - speech profile
+ * * @returns {string[]} sentence fragments (may include trailing space)
+ */
 function splitSentences(text, prof){
   const src = String(text);
   const marks = prof.terminators;
@@ -740,6 +894,15 @@ function splitSentences(text, prof){
 
 // One over-long sentence is cut at the last clause mark before the limit, so
 // the voice pauses at a comma rather than mid-phrase.
+/**
+ * Break one over-long sentence into pieces ≤ max chars, preferring a cut at
+ * * the last clause mark before the limit so the voice pauses at a comma
+ * * * rather than mid-phrase; falls back to a space or a hard cut.
+ * * @param {string} sentence - single sentence
+ * * @param {number} max - max chars per piece
+ * * @param {object} prof - speech profile (clauseChars, join)
+ * * @returns {string[]} pieces
+ */
 function splitLongSentence(sentence, max, prof){
   const pieces = [];
   let rest = sentence;
@@ -764,6 +927,14 @@ function splitLongSentence(sentence, max, prof){
 // speechSynthesis stalls on very long utterances — split into ~1 paragraph
 // ('maxChunk', language-tuned) so each chunk gets its own utterance and the
 // prosody resets only at a real paragraph or sentence boundary.
+/**
+ * Pack speech text into utterance-sized chunks (~maxChunk chars, tuned per
+ * * language). speechSynthesis stalls on very long utterances, so each
+ * * * paragraph/sentence group becomes its own utterance.
+ * * @param {string} text - normalized speech text
+ * * @param {object} [prof] - speech profile, defaults to current language
+ * * @returns {string[]} chunk list for speakNext()
+ */
 function chunkForSpeech(text, prof){
   prof = prof || speechProfile();
   const max = prof.maxChunk || 340;
@@ -808,6 +979,15 @@ let voices = [];
 
 // Rank the installed voices for the reply language: known-good neural voices
 // first, novelty/robotic ones filtered out, exact locale preferred.
+/**
+ * Rank one installed voice for the reply language: known-good neural voices
+ * * score highest, novelty/robotic voices are rejected (-1), exact locale
+ * * * match and default flag add small bonuses.
+ * * @param {SpeechSynthesisVoice} v - browser voice
+ * * @param {object} prof - speech profile (prefer/avoid regex lists)
+ * * @param {string} code - target BCP-47 locale (lowercase)
+ * * @returns {number} score; negative means filtered out
+ */
 function voiceScore(v, prof, code){
   const name = v.name || '';
   if(prof.avoid && prof.avoid.test(name)) return -1;
@@ -829,6 +1009,12 @@ function voiceScore(v, prof, code){
   return score;
 }
 
+/**
+ * Voices matching the reply language, ranked best-first.
+ * * Falls back to all language voices when every one hit the avoid list —
+ * * * a rough voice beats silence.
+ * * @returns {SpeechSynthesisVoice[]}
+ */
 function rankedVoices(){
   const code = (langMeta().code || 'en-US').toLowerCase();
   const base = code.split('-')[0];
@@ -846,6 +1032,11 @@ function rankedVoices(){
 
 // Voices load asynchronously in some browsers — the 'voiceschanged'
 // listener in wire() re-runs this once the list is populated.
+/**
+ * Re-read speechSynthesis voices and rebuild the voice picker options.
+ * * Hides the picker entirely when no voice matches the reply language.
+ * * Side effect: mutates #voiceField/#voicePick; called on voiceschanged.
+ */
 function refreshVoices(){
   if(!synth) return;
   voices = synth.getVoices() || [];
@@ -866,6 +1057,11 @@ function refreshVoices(){
   )).join('');
 }
 
+/**
+ * Voice to use for the next utterance: the saved pick when it actually
+ * * speaks the reply language, else the top-ranked voice.
+ * * @returns {SpeechSynthesisVoice|null}
+ */
 function pickVoice(){
   const mine = rankedVoices();
   // A saved voice only counts if it actually speaks the reply language —
@@ -877,11 +1073,20 @@ function pickVoice(){
   return mine[0] || null;
 }
 
+/**
+ * Show or hide the read-aloud player bar.
+ * * @param {boolean} on
+ * * Side effect: toggles #player visibility and body.hasPlayer class.
+ */
 function showPlayer(on){
   $('#player').hidden = !on;
   document.body.classList.toggle('hasPlayer', !!on);
 }
 
+/**
+ * Repaint the player bar: title, state text, play/pause icon and aria-label.
+ * * Side effect: mutates #player DOM.
+ */
 function updatePlayer(){
   const p = $('#player');
   if(!p) return;
@@ -904,6 +1109,11 @@ function updatePlayer(){
   $('#rateBtn').textContent = (TTS.rate % 1 === 0 ? TTS.rate.toFixed(0) : String(TTS.rate)) + '×';
 }
 
+/**
+ * Cancel speech and reset all TTS state. Bumps TTS.gen so stale
+ * * onend/onerror callbacks from cancelled utterances bail out.
+ * * Side effect: synth.cancel(), hides player.
+ */
 function stopSpeech(){
   if(!synth) return;
   TTS.gen += 1;
@@ -913,6 +1123,12 @@ function stopSpeech(){
   showPlayer(false);
 }
 
+/**
+ * Speak markdown text aloud: normalize → chunk → queue utterances.
+ * * @param {string} text - markdown reply
+ * * @param {string} [title] - shown in the player bar
+ * * Side effect: cancels any current speech, shows player, starts speakNext.
+ */
 function speak(text, title){
   if(!synth){ toast(t('tts.noSupport')); return; }
   const prof = speechProfile();
@@ -933,6 +1149,12 @@ function speak(text, title){
   speakNext();
 }
 
+/**
+ * Speak the next queued chunk. Uses the utterance's own locale (not the
+ * * generic language code — a mismatched locale mispronounces and can flip
+ * * * voices). Auto-hides the player ~2.6s after the last chunk ends.
+ * * Side effect: calls synth.speak(); mutates TTS.i/speaking/paused.
+ */
 function speakNext(){
   if(!TTS.speaking) return;
   const gen = TTS.gen;
@@ -969,6 +1191,11 @@ function speakNext(){
   try { synth.speak(u); } catch(err) { toast(t('tts.voiceFail')); }
 }
 
+/**
+ * Toggle speech pause/resume. When nothing is playing but a result exists,
+ * * starts speaking it (acts as "play" on an idle player).
+ * * Side effect: synth.pause()/resume(), updates player UI.
+ */
 function togglePause(){
   if(!synth) return;
   if(!TTS.speaking && !TTS.paused){
@@ -985,6 +1212,11 @@ function togglePause(){
   updatePlayer();
 }
 
+/**
+ * Cycle reading speed through [0.9, 1, 1.15, 1.3]. While speaking, restarts
+ * * the remaining queue at the new rate (keeps paused state if it was paused).
+ * * Side effect: mutates S.rate/TTS.rate, persists, repaints player.
+ */
 function cycleRate(){
   const rates = [0.9, 1, 1.15, 1.3];
   const i = rates.indexOf(Number(S.rate));
@@ -1013,6 +1245,11 @@ function cycleRate(){
 /* ------------------------------------------------------------------ *
  * Images
  * ------------------------------------------------------------------ */
+/**
+ * Load an image URL into an HTMLImageElement.
+ * * @param {string} src - image URL or data URL
+ * * @returns {Promise<HTMLImageElement>} resolves on load, rejects on error
+ */
 function loadImage(src){
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -1024,6 +1261,13 @@ function loadImage(src){
 
 // Downscale to <=1280px JPEG q0.84 data URL — small enough for
 // localStorage and for vision-API payload limits.
+/**
+ * Read an image File, downscale to ≤1280px on the longest side and return a
+ * * JPEG data URL (q0.84, white background for transparency).
+ * * @param {File|Blob} file - picked/captured image
+ * * @returns {Promise<string>} data:image/jpeg;base64,… URL
+ * * Side effect: creates and revokes an object URL.
+ */
 async function fileToDataUrl(file){
   const obj = URL.createObjectURL(file);
   try {
@@ -1047,6 +1291,12 @@ async function fileToDataUrl(file){
   }
 }
 
+/**
+ * Accept a picked image file: convert to data URL, update state, persist.
+ * * Non-image files are ignored; decode failures show a toast.
+ * * @param {File} file
+ * * Side effect: mutates S.photo, re-renders, saves.
+ */
 async function setPhotoFromFile(file){
   if(!file || !file.type || file.type.indexOf('image/') !== 0) return;
   try {
@@ -1062,6 +1312,11 @@ async function setPhotoFromFile(file){
  * Toasts / lightbox
  * ------------------------------------------------------------------ */
 let toastTimer = 0;
+/**
+ * Show a transient toast message; a new toast replaces any visible one.
+ * * @param {string} msg
+ * * Side effect: appends .toast to body, auto-removes after ~3.2s.
+ */
 function toast(msg){
   const old = $('.toast');
   if(old) old.remove();
@@ -1073,11 +1328,20 @@ function toast(msg){
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.remove(), 3200);
 }
+/**
+ * Open the fullscreen photo lightbox.
+ * * @param {string} url - image src (data URL); no-op when empty
+ * * Side effect: unhides #lightbox.
+ */
 function openLightbox(url){
   if(!url) return;
   $('#lightboxImg').src = url;
   $('#lightbox').hidden = false;
 }
+/**
+ * Close the photo lightbox and drop the image src.
+ * * Side effect: hides #lightbox.
+ */
 function closeLightbox(){
   $('#lightbox').hidden = true;
   $('#lightboxImg').removeAttribute('src');
@@ -1086,6 +1350,10 @@ function closeLightbox(){
 /* ------------------------------------------------------------------ *
  * Rendering
  * ------------------------------------------------------------------ */
+/**
+ * Apply S.theme to <html data-theme>, the theme-color meta and the toggle
+ * * button's label. Side effect: DOM attributes only.
+ */
 function applyTheme(){
   document.documentElement.setAttribute('data-theme', S.theme);
   const meta = document.querySelector('meta[name="theme-color"]');
@@ -1095,6 +1363,10 @@ function applyTheme(){
   tb.setAttribute('title', t(S.theme === 'dark' ? 'theme.toLight' : 'theme.toDark'));
 }
 
+/**
+ * Update the header status pill / settings / connect buttons to reflect
+ * * whether an AI endpoint is configured. Side effect: mutates header DOM.
+ */
 function renderHeader(){
   const configured = aiReady();
   $('#statusPill').hidden = !configured;
@@ -1104,6 +1376,10 @@ function renderHeader(){
   $('#statusText').textContent = configured ? S.cfg.model : t('status.noEndpoint');
 }
 
+/**
+ * Repaint all mode-dependent setup copy (titles, hints, chips, steps) from
+ * * i18n keys under mode.<S.mode>.*. Side effect: mutates setup DOM.
+ */
 function renderMode(){
   const mode = S.mode;
   $$('.seg [data-mode]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === mode)));
@@ -1126,6 +1402,10 @@ function renderMode(){
   renderAskChips();
 }
 
+/**
+ * Show the empty-state or the captured photo preview.
+ * * Side effect: mutates #shotEmpty/#shotFull/#shotImg.
+ */
 function renderPhoto(){
   const has = !!S.photo;
   $('#shotEmpty').hidden = has;
@@ -1133,6 +1413,10 @@ function renderPhoto(){
   if(has) $('#shotImg').src = S.photo;
 }
 
+/**
+ * Repaint the location row: coordinates + accuracy, or the "not shared"
+ * * state; also swaps the geo button label. Side effect: mutates geo DOM.
+ */
 function renderGeo(){
   const state = $('#geoState');
   if(S.geo){
@@ -1147,6 +1431,10 @@ function renderGeo(){
   }
 }
 
+/**
+ * Repaint the whole setup view from state (header, mode copy, photo, geo,
+ * * voice picker, hint value, autoSpeak, rate). Side effect: DOM.
+ */
 function renderSetup(){
   renderHeader();
   renderMode();
@@ -1158,6 +1446,10 @@ function renderSetup(){
   $('#voiceRate').value = String(S.rate);
 }
 
+/**
+ * Rebuild the follow-up suggestion chips for the current mode.
+ * * Side effect: replaces #askChips innerHTML.
+ */
 function renderAskChips(){
   const chips = t(mk('chips')) || [];
   $('#askChips').innerHTML = chips.map(c => '<button type="button" class="chip" data-ask="' + esc(c) + '">' + esc(c) + '</button>').join('');
@@ -1165,10 +1457,20 @@ function renderAskChips(){
 
 const thinkingHtml = '<div class="thinking" role="status"><span>' + esc(t('chat.thinking')) + '</span><i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i></div>';
 
+/**
+ * Drop a leading "# Title" line so the result body does not duplicate the
+ * * header title. Side effect: none.
+ * * @param {string} t - raw model reply
+ * * @returns {string} body text without the title heading
+ */
 function stripHeading(t){
   return String(t || '').replace(/^\s*#{1,2}\s+[^\n]*\n+/, '');
 }
 
+/**
+ * Repaint the primary result pane: markdown body or the "thinking" shimmer
+ * * while streaming; toggles listen/copy buttons. Side effect: mutates DOM.
+ */
 function paintBodyA(){
   const el = $('#bodyA');
   const text = stripHeading(S.a);
@@ -1179,6 +1481,11 @@ function paintBodyA(){
 
 const speakerSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l4 3.5v-11L7 10z"/><path d="M15.5 9.2a3.6 3.6 0 0 1 0 5.6M18 7a7 7 0 0 1 0 10"/></svg>';
 
+/**
+ * Repaint the ask log: user bubbles plain-escaped, bot replies as markdown,
+ * * with a per-answer speak button and a thinking shimmer on the in-flight
+ * * * last bot message. Disables the ask input while busy. Side effect: DOM.
+ */
 function renderAsk(){
   const log = $('#askLog');
   log.innerHTML = S.ask.map((m, i) => {
@@ -1192,12 +1499,19 @@ function renderAsk(){
   $('#askInput').disabled = !!S.busy;
 }
 
+/**
+ * Show or hide the error bar with S.error. Side effect: mutates #errBar DOM.
+ */
 function renderError(){
   if(!S.error){ $('#errBar').hidden = true; return; }
   $('#errMsg').textContent = S.error;
   $('#errBar').hidden = false;
 }
 
+/**
+ * Repaint the whole result view: thumbnail, title, meta line, tab selection
+ * * and both panes (answer + ask log + error). Side effect: mutates DOM.
+ */
 function renderResult(){
   $('#resThumb').src = S.photo || '';
   $('#resTitle').textContent = S.title || t(S.mode === 'identify' ? 'res.fallback.identify' : 'res.fallback.translate');
@@ -1217,6 +1531,10 @@ function renderResult(){
 }
 
 let paintRaf = 0;
+/**
+ * Coalesce streaming updates into one repaint per animation frame so the
+ * * DOM is not rebuilt on every SSE delta.
+ */
 function schedulePaint(){
   if(paintRaf) return;
   paintRaf = requestAnimationFrame(() => {
@@ -1226,6 +1544,12 @@ function schedulePaint(){
   });
 }
 
+/**
+ * Switch between the Story/Translation pane and the Ask pane.
+ * * The Ask tab is locked until a first answer exists. Smooth-scrolls top.
+ * * @param {string} tab - 'a' | 'ask'
+ * * Side effect: mutates S.tab, pane visibility, scrolls, focuses input.
+ */
 function setTab(tab){
   if(tab === 'ask' && !S.a.trim()) return;
   S.tab = tab;
@@ -1236,6 +1560,11 @@ function setTab(tab){
   window.scrollTo({ top:0, behavior:'smooth' });
 }
 
+/**
+ * Toggle between the setup and result views; leaving result re-renders setup.
+ * * @param {string} which - 'setup' | 'result'
+ * * Side effect: unhides one view, scrolls top.
+ */
 function showView(which){
   const result = which === 'result';
   $('#setupView').hidden = result;
@@ -1249,6 +1578,13 @@ function showView(which){
  * ------------------------------------------------------------------ */
 // Models prepend "# Title" per the prompt contract — lift it into the
 // result header instead of showing it as part of the body.
+/**
+ * Split a raw model reply into { title, body }: prefers a leading markdown
+ * * "# Title" heading (the prompt contract); falls back to a short plain
+ * * * first line; otherwise the whole text is the body.
+ * * @param {string} raw - full model reply
+ * * @returns {{title:string, body:string}}
+ */
 function splitTitle(raw){
   const text = String(raw || '').replace(/\r/g, '').trim();
   const m = text.match(/^#{1,2}\s+([^\n]+)\n+/);
@@ -1260,6 +1596,12 @@ function splitTitle(raw){
   return { title:'', body:text };
 }
 
+/**
+ * Run the primary identify/translate request: validates inputs, streams the
+ * * reply into S.a with per-frame repaints, then stores title/body, persists
+ * * * and auto-speaks when enabled. Failures land in S.error + error bar.
+ * * Side effect: mutates S heavily, shows result view, may start speech.
+ */
 async function run(){
   if(S.busy) return;
   if(!S.photo){ toast(t('toast.addPhoto')); return; }
@@ -1300,6 +1642,13 @@ async function run(){
   }
 }
 
+/**
+ * Ask a follow-up question: appends user + empty bot turns, streams the
+ * * answer into the last bot message, persists and auto-speaks the answer.
+ * * On failure the empty bot turn is popped so retry can regenerate it.
+ * * @param {string} text - question
+ * * Side effect: mutates S.ask/S.busy/S.error, re-renders ask log.
+ */
 async function ask(text){
   const q = String(text || '').trim();
   if(!q || S.busy) return;
@@ -1348,6 +1697,11 @@ async function ask(text){
 
 // Re-run the last user question after trimming trailing bot/empty entries
 // so the regenerated answer replaces the failed one in place.
+/**
+ * Re-run the last user question after trimming trailing bot/empty entries so
+ * * the regenerated answer replaces the failed one in place.
+ * * @returns {boolean} true when a retry was started
+ */
 function retryAsk(){
   const lastUser = S.ask.slice().reverse().find(m => m.role === 'user');
   if(!lastUser) return false;
@@ -1360,12 +1714,21 @@ function retryAsk(){
   return true;
 }
 
+/**
+ * Retry whatever failed last: the ask turn when errorAt is 'ask', else the
+ * * primary run. No-op while busy.
+ * * Side effect: delegates to retryAsk()/run().
+ */
 function retry(){
   if(S.busy) return;
   if(S.errorAt === 'ask' && retryAsk()) return;
   if(S.errorAt === 'a' || !S.a.trim()) run();
 }
 
+/**
+ * Reset to a blank scan: clears answer, photo, chat and errors, persists,
+ * * and returns to the setup view. Side effect: mutates S, DOM, storage.
+ */
 function newScan(){
   stopSpeech();
   S.a = ''; S.title = ''; S.ask = []; S.error = ''; S.errorAt = ''; S.photo = '';
@@ -1378,6 +1741,10 @@ function newScan(){
 /* ------------------------------------------------------------------ *
  * Settings
  * ------------------------------------------------------------------ */
+/**
+ * Populate the settings sheet from S.cfg and show it.
+ * * Side effect: fills form fields, unhides #settingsSheet, focuses URL.
+ */
 function openSettings(){
   $('#cfgUrl').value = S.cfg.baseUrl || '';
   $('#cfgKey').value = S.cfg.apiKey || '';
@@ -1394,11 +1761,22 @@ function openSettings(){
   $('#settingsSheet').hidden = false;
   setTimeout(() => $('#cfgUrl').focus(), 60);
 }
+/** Hide the settings sheet. Side effect: #settingsSheet.hidden = true. */
 function closeSettings(){ $('#settingsSheet').hidden = true; }
+
+/**
+ * Show the resolved chat-completions URL for the URL field currently typed.
+ * * Side effect: mutates #cfgResolved text.
+ */
 function updateResolved(){
   const raw = $('#cfgUrl').value.trim();
   $('#cfgResolved').textContent = raw ? resolveEndpoint(raw) : t('settings.dash');
 }
+/**
+ * Read the settings form into a cfg object. Bare hostnames are upgraded to
+ * * https:// so users can paste "host/v1" directly.
+ * * @returns {object} { baseUrl, apiKey, model, temperature, vision }
+ */
 function readSettingsForm(){
   let url = $('#cfgUrl').value.trim();
   // Bare hostnames get https:// so users can paste "host/v1" directly.
@@ -1411,11 +1789,21 @@ function readSettingsForm(){
     vision: $('#cfgVision').checked
   };
 }
+/**
+ * Show a status line in the settings test area.
+ * * @param {string} msg - message text
+ * * @param {string} [kind] - 'ok' | 'bad' | '' for neutral styling
+ * * Side effect: mutates #testResult.
+ */
 function setTest(msg, kind){
   const el = $('#testResult');
   el.textContent = msg;
   el.className = 'testResult' + (kind ? ' ' + kind : '');
 }
+/**
+ * Test the configured endpoint with a one-word prompt (non-streaming).
+ * * Side effect: updates #testResult with ok/bad status.
+ */
 async function testConnection(){
   const cfg = readSettingsForm();
   if(!cfg.baseUrl || !cfg.model){ setTest(t('test.needBoth'), 'bad'); return; }
@@ -1427,6 +1815,11 @@ async function testConnection(){
     setTest(describeFetchError(err), 'bad');
   }
 }
+/**
+ * Fetch the endpoint's /models list and render the first 120 ids as
+ * * clickable chips that fill the model field. Side effect: mutates
+ * * #modelChips and #testResult.
+ */
 async function fetchModels(){
   const cfg = readSettingsForm();
   if(!cfg.baseUrl){ setTest(t('test.needUrl'), 'bad'); return; }
@@ -1453,6 +1846,12 @@ async function fetchModels(){
 /* ------------------------------------------------------------------ *
  * Location
  * ------------------------------------------------------------------ */
+/**
+ * Toggle geolocation: removes stored coords, or requests them once via
+ * * navigator.geolocation and stores { lat, lon, acc }. Coords persist so
+ * * follow-up questions keep place context after reload.
+ * * Side effect: mutates S.geo, re-renders, saves, toasts.
+ */
 function toggleGeo(){
   if(S.geo){
     S.geo = null;
@@ -1484,11 +1883,20 @@ function toggleGeo(){
 /* ------------------------------------------------------------------ *
  * Wiring
  * ------------------------------------------------------------------ */
+/**
+ * Auto-grow a textarea up to 130px to fit its content.
+ * * @param {HTMLTextAreaElement} el
+ */
 function grow(el){
   el.style.height = 'auto';
   el.style.height = Math.min(130, el.scrollHeight) + 'px';
 }
 
+/**
+ * Attach every event listener: mode segmented control, photo pickers,
+ * * result tabs, ask form, player controls, settings sheet, theme, Escape
+ * * key, voiceschanged. Runs once at boot. Side effect: DOM listeners.
+ */
 function wire(){
   $('#setupView').addEventListener('click', (e) => {
     const b = e.target.closest('[data-mode]');
@@ -1629,10 +2037,18 @@ function wire(){
   if(synth) synth.addEventListener('voiceschanged', refreshVoices);
 }
 
+/**
+ * Paint the current rate (e.g. "1.15×") onto the player rate button.
+ * * Side effect: mutates #rateBtn text.
+ */
 function setRateLabel(){
   $('#rateBtn').textContent = (S.rate % 1 === 0 ? S.rate.toFixed(0) : String(S.rate)) + '×';
 }
 
+/**
+ * Copy text to the clipboard with a success/failure toast.
+ * * @param {string} text
+ */
 function copyText(text){
   const txt = String(text || '').trim();
   if(!txt){ toast(t('tts.nothing')); return; }
@@ -1671,6 +2087,10 @@ if (langSelect) {
   const langFull = langBtn.querySelector('.lang-full');
   const langCode = langBtn.querySelector('.lang-code');
   const curFile = location.pathname.split('/').pop() || 'index.html';
+  /**
+   * Highlight the menu item matching the current page's file and mirror its
+   * * name/code onto the button face. Side effect: DOM.
+   */
   const markLang = () => {
     langItems.forEach(li => {
       const on = li.dataset.value === curFile;
@@ -1678,6 +2098,7 @@ if (langSelect) {
       if (on) { langFull.textContent = li.dataset.full; langCode.textContent = li.dataset.code; }
     });
   };
+  /** Close the language menu and reset aria-expanded. Side effect: DOM. */
   const closeLang = () => { langMenu.hidden = true; langBtn.setAttribute('aria-expanded', 'false'); };
   markLang();
   langBtn.addEventListener('click', e => {
@@ -1694,6 +2115,10 @@ if (langSelect) {
 /* ---------- Share ---------- */
 // navigator.share where available (mobile share sheet); otherwise copy
 // the URL and confirm with a toast.
+/**
+ * Share the page: navigator.share where available, else copy the URL and
+ * * confirm with a toast. User-cancelled shares are ignored silently.
+ */
 async function sharePage(){
   const data = { title: document.title, url: location.href };
   try {
@@ -1715,6 +2140,7 @@ const contactForm = document.getElementById('contactForm');
 const contactStatus = document.getElementById('contactStatus');
 const cfSend = document.getElementById('cfSend');
 
+/** Hide the contact sheet. Side effect: #contactSheet.hidden = true. */
 function closeContact(){ if (contactSheet) contactSheet.hidden = true; }
 document.querySelectorAll('[data-contact-open]').forEach(btn => btn.addEventListener('click', () => {
   if (!contactSheet) return;
@@ -1729,6 +2155,12 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && contactShe
 if (contactForm) contactForm.addEventListener('submit', async ev => {
   ev.preventDefault();
   if (cfSend.disabled) return;
+  /**
+   * Render a validation/server message into the contact status line.
+   * * @param {string} msg
+   * * @param {boolean} ok - true for success styling, false for error
+   * * Side effect: mutates #contactStatus.
+   */
   const status = (msg, ok) => {
     contactStatus.hidden = false;
     contactStatus.textContent = msg;
