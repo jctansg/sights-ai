@@ -1,7 +1,7 @@
 /*
  * Sights AI (sights-ai) — application logic
  *
- * ES module. Imports { t, applyStaticI18n } from ./i18n.js and translates the
+ * ES module. Imports { t } from ../lib/i18n.js and translates the
  * static markup on boot. All user-facing strings go through t(); AI prompt
  * scaffolding stays in English but the reply language is steered to the
  * language chosen in "Explain in" via AI_REPLY_LANG.
@@ -12,11 +12,9 @@
  * Deps: none. Browser speechSynthesis for read-aloud, ImageCapture via
  * <input capture> for photos. Everything else is same-origin.
  */
-import { t, applyStaticI18n } from './i18n.js';
+import { t } from '../lib/i18n.js';
 // Fallback UI language name — AI_REPLY_LANG prefers the "Explain in" choice.
-const AI_LANG_NAME={en:'English',zh:'Chinese',hi:'Hindi',es:'Spanish',fr:'French',id:'Indonesian',pt:'Portuguese',ru:'Russian',ar:'Arabic',ja:'Japanese',ko:'Korean',vn:'Vietnamese'}[(document.documentElement.lang||'en').slice(0,2).toLowerCase()]||'English';
-
-applyStaticI18n();
+const AI_LANG_NAME={en:'English',zh:'Chinese',hi:'Hindi',es:'Spanish',fr:'French',id:'Indonesian',pt:'Portuguese',ru:'Russian',ar:'Arabic',ja:'Japanese',ko:'Korean',vn:'Vietnamese'}[(document.documentElement.dataset.lang||document.documentElement.lang||'en').slice(0,2).toLowerCase()]||'English';
 
 /**
  * App bootstrap: wraps everything in an IIFE so module-level helpers do not
@@ -54,7 +52,10 @@ const DEFAULT_CFG = { baseUrl:'', apiKey:'', model:'', temperature:0.4, vision:t
 
 // Default "Explain in" choice follows the page's UI language (vn.html maps
 // to the picker's vi id); only used when nothing is saved or picked yet.
-const UI_LANG_ID = ((document.documentElement.lang||'en').slice(0,2).toLowerCase() === 'vn') ? 'vi' : (document.documentElement.lang||'en').slice(0,2).toLowerCase();
+const UI_LANG_ID = (() => {
+  const code = (document.documentElement.dataset.lang || document.documentElement.lang || 'en').slice(0, 2).toLowerCase();
+  return code === 'vn' ? 'vi' : code;
+})();
 const DEFAULT_REPLY_LANG = LANGS.some(l => l.id === UI_LANG_ID) ? UI_LANG_ID : 'en';
 
 const S = {
@@ -2086,14 +2087,14 @@ if (langSelect) {
   const langItems = [...langMenu.querySelectorAll('li')];
   const langFull = langBtn.querySelector('.lang-full');
   const langCode = langBtn.querySelector('.lang-code');
-  const curFile = location.pathname.split('/').pop() || 'index.html';
+  const curLang = document.documentElement.dataset.lang || 'en';
   /**
    * Highlight the menu item matching the current page's file and mirror its
    * * name/code onto the button face. Side effect: DOM.
    */
   const markLang = () => {
     langItems.forEach(li => {
-      const on = li.dataset.value === curFile;
+      const on = li.dataset.lang === curLang;
       li.setAttribute('aria-selected', on ? 'true' : 'false');
       if (on) { langFull.textContent = li.dataset.full; langCode.textContent = li.dataset.code; }
     });
