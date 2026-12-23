@@ -1,6 +1,6 @@
 ---
 import { translate } from '../lib/i18n.js';
-import { localeOf, localizedHref } from '../lib/locales.js';
+import { BASE, localeOf, localizedHref } from '../lib/locales.js';
 
 const { lang = 'en' } = Astro.props;
 const t = (key, vars) => translate(lang, key, vars);
@@ -10,7 +10,7 @@ const current = localeOf(lang);
 <header class="topbar">
   <div class="bar">
     <button class="brand" id="brandHome" type="button" aria-label={t('brand.home')} data-i18n-attr="aria-label:brand.home" title="Sights AI">
-      <span class="brandMark" aria-hidden="true"><img class="brandMarkImg" src="icon.svg" alt="" width="30" height="30"></span>
+      <span class="brandMark" aria-hidden="true"><img class="brandMarkImg" src={`${BASE}/icon.svg`} alt="" width="30" height="30"></span>
       <span class="brandText"><b>Sights AI</b></span>
     </button>
     <div class="barRight">
